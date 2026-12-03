@@ -44,12 +44,13 @@ async def call(
         await db.close()
 
 
-def test_twenty_tools_each_with_a_status_and_closed_parameters():
+def test_twenty_one_tools_each_with_a_status_and_closed_parameters():
     names = [t["function"]["name"] for t in TOOLS]
     assert names == [
         "datos_del_colegio",
         "resumen_de_niveles",
         "comparar_periodos",
+        "evolucion_temporal",
         "alumnos_con_c",
         "riesgo_por_competencia",
         "proyeccion_de_promocion",
@@ -111,6 +112,7 @@ def test_mostrar_bloque_is_a_boolean_and_only_true_shows():
         ("datos_del_colegio", {}),
         ("resumen_de_niveles", {}),
         ("comparar_periodos", {}),
+        ("evolucion_temporal", {}),
         ("alumnos_con_c", {}),
         ("riesgo_por_competencia", {}),
         ("proyeccion_de_promocion", {}),

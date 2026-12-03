@@ -59,10 +59,10 @@ Someone else's chat answers 404, never 403.
 **Protocol v1** (`protocol.py`). Every event carries `"version": 1` and a `tipo`:
 - `estado`: what the chat is doing, for example "Consultando los datos del colegio…";
 - `texto`: a piece of the answer, in `delta`;
-- `tabla`, `barras_apiladas`, `barras_variacion` and `matriz`: blocks from a tool, sent only when the model asked to
+- `tabla`, `barras_apiladas`, `barras_variacion`, `matriz` and `lineas`: blocks from a tool, sent only when the model asked to
   show them (`mostrar_bloque`);
 - `error`;
-- `fin`: the last event, with the saved message's `message_id`.
+- `fin`: the last event, with the saved message's `message_id` and optional deterministic `sugerencias` follow-up prompt chips.
 
 The UI ignores any `tipo` it does not know.
 
@@ -81,8 +81,14 @@ shown (`bloque_mostrado`). The graph sends a block only for a call that asked fo
 barrier besides the tools themselves.
 
 One answer can chain several tools: for example `comparar_periodos` silently, then
-`alumnos_con_c` with its table for the área that went down. A follow-up the thread's earlier
-results already answer is answered from them, without calling a tool again.
+`alumnos_con_c` with its table for the área that went down. Multiple independent tool calls in
+the same turn run concurrently (bounded by `MAX_PARALLEL_TOOLS = 4`), each inside its own
+read-only `Database.chat_tx` transaction, while emitting SSE blocks, `tool_call` events, and
+`role="tool"` messages in deterministic call order. Before each model call, older `role="tool"`
+payloads beyond the last 4 director turns are deterministically compacted (`src/chat/compaction.py`)
+to retain totals, period, and scope without altering `chat.messages` or `tool_call_id` pairings. A
+follow-up the thread's earlier results already answer is answered from them, without calling a tool
+again.
 
 When what the director wrote matches several things, or nothing, the tool answers with the options
 (`necesita_aclaracion`), so the model asks. Students are listed by section and surname, never
@@ -93,6 +99,7 @@ ranked.
 | `datos_del_colegio` | Periods (which is current, which have levels), sections, tutors, teachers per class, students per section | `tabla` |
 | `resumen_de_niveles` | AD/A/B/C counts by área, competency or section in a period, with `porcentaje_AD`, `porcentaje_A`, `porcentaje_B`, `porcentaje_C` and `porcentaje_logro` (A + AD, one decimal) per group and in total, the students evaluated and with C, and the competencies with no level | `barras_apiladas` |
 | `comparar_periodos` | Two periods side by side (by default the last two with levels) in the same scope and grouping, with the exact `variacion` (final − initial) of every percentage, in points, and of the students with C and evaluated. A period without levels cannot be compared and the tool says so | `barras_variacion` |
+| `evolucion_temporal` | Multi-period achievement evolution (`% A+AD` and `% C` across all periods with levels, overall or by área/section/competency) and ISO weekly attendance curves (`indicador="asistencia_semanal"`) | `lineas` |
 | `alumnos_con_c` | Students with C in at least one competency of a period | `tabla` |
 | `riesgo_por_competencia` | C in the same competency in consecutive periods. A period with no level breaks the streak | `tabla` |
 | `proyeccion_de_promocion` | Each secondary student's projected situation, with its reason. 1.°, 3.° and 4.° follow one rule; 2.° and 5.° follow the stricter end-of-cycle rule (cuadro 5.1.3.A, RVM 048-2024) | `tabla` |
@@ -182,8 +189,8 @@ names included; the team approved that.
 
 ## Evaluation
 
-`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 61
-cases: covering all 18 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications, and
+`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 63
+cases: covering all 19 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications, and
 the copilot's comparisons, suggestions and drafts)
 through the chat graph, in-process and with the real model, three times per case. It creates a
 throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` from the

@@ -36,6 +36,7 @@ from chat.tools import (
     teacher_activity,
     teacher_voice_notes,
     term_close,
+    trends,
 )
 from chat.tools.base import SHOW_BLOCK, Tool, ToolOutcome
 
@@ -56,6 +57,7 @@ REGISTRY: dict[str, Tool] = {
         school.TOOL,
         levels_summary.TOOL,
         compare_periods.TOOL,
+        trends.TOOL,
         students_with_c.TOOL,
         competency_risk.TOOL,
         promotion.TOOL,

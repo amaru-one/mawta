@@ -89,10 +89,11 @@ BLOCKS = """Charts and tables
   in your text."""
 
 FOLLOW_UP = """Follow-up questions
-- The conversation keeps every earlier result. A follow-up that those results already answer
-  ("¿y en porcentaje?", "¿cuál de esas áreas bajó más?", "resúmelo") is answered from them,
-  without calling the tool again. Call a tool when the follow-up needs data no earlier result
-  has (another period, another group, another tool)."""
+- The conversation keeps every earlier result (older turns keep their totals, period and scope,
+  and mark compacted row detail with nota_compactacion). A follow-up that those results already
+  answer ("¿y en porcentaje?", "¿cuál de esas áreas bajó más?", "resúmelo") is answered from
+  them, without calling the tool again. Call a tool when the follow-up needs data no earlier
+  result has (another period, another group, another tool, or compacted row-level detail)."""
 
 ANALYSIS = """Analysis, suggestions and drafts
 - Interpret the data when it helps: where C concentrates, which áreas, competencies or sections

@@ -1,11 +1,14 @@
 """A question streams protocol v1 events and both messages are saved."""
 
+import asyncio
 import json
 from typing import Any
 
 import httpx
 import pytest
 
+from chat.llm import ModelTurn
+from chat.tools.scope import OUT_OF_SCOPE
 from tests.chat.conftest import ANA, BETO, FakeLLM, Session, text_turn, tool_turn
 
 
@@ -267,3 +270,146 @@ async def test_the_tool_never_gets_a_stage_the_director_did_not_name(
         await ask(client, me, thread["id"], question)
 
     assert received == [{"seccion": sent}]
+
+
+def _multi_tool_turn(*specs: tuple[str, str, str]) -> ModelTurn:
+    return ModelTurn(
+        message={
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments},
+                }
+                for call_id, name, arguments in specs
+            ],
+        },
+        stop_reason="tool_calls",
+        model="fake-model",
+        input_tokens=100,
+        output_tokens=15,
+    )
+
+
+async def test_parallel_tool_calls_run_concurrently_and_keep_deterministic_order(
+    client: httpx.AsyncClient,
+    session: Session,
+    fake_llm: FakeLLM,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Two tool calls in one turn must run concurrently on separate transactions (a mutual barrier
+    deadlocks if sequential) and emit blocks/tool messages in original call order even when the
+    second call finishes first."""
+    import chat.graph
+
+    real_run_tool = chat.graph.run_tool
+    both_entered = asyncio.Event()
+    first_release = asyncio.Event()
+    entered: list[str] = []
+    conns: list[int] = []
+
+    async def barrier_tool(name: str, tool_input: Any, conn: Any) -> Any:
+        entered.append(name)
+        conns.append(id(conn))
+        if len(entered) == 2:
+            both_entered.set()
+        await asyncio.wait_for(both_entered.wait(), timeout=2.0)
+        if name == "resumen_de_niveles":
+            await asyncio.wait_for(first_release.wait(), timeout=2.0)
+            return await real_run_tool(name, tool_input, conn)
+        outcome = await real_run_tool(name, tool_input, conn)
+        first_release.set()
+        return outcome
+
+    monkeypatch.setattr(chat.graph, "run_tool", barrier_tool)
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        _multi_tool_turn(
+            ("call_a", "resumen_de_niveles", '{"mostrar_bloque": true}'),
+            ("call_b", "alumnos_con_c", '{"mostrar_bloque": true}'),
+        ),
+        text_turn("Resumen y alumnos listos."),
+    )
+
+    events = await ask(client, me, thread["id"], "Resumen y alumnos con C")
+
+    assert len(set(conns)) == 2, "each concurrent call must open its own chat_tx connection"
+    block_types = [e["tipo"] for e in events if e["tipo"] in ("barras_apiladas", "tabla")]
+    assert block_types == ["barras_apiladas", "tabla"], "blocks stay in original tool_calls order"
+    sent_tools = [m for m in fake_llm.calls[-1] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in sent_tools] == ["call_a", "call_b"]
+
+
+async def test_parallel_tool_call_error_does_not_abort_sibling_calls(
+    client: httpx.AsyncClient,
+    session: Session,
+    fake_llm: FakeLLM,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import chat.graph
+
+    real_run_tool = chat.graph.run_tool
+
+    async def flaky_tool(name: str, tool_input: Any, conn: Any) -> Any:
+        if name == "alumnos_con_c":
+            raise RuntimeError("boom")
+        return await real_run_tool(name, tool_input, conn)
+
+    monkeypatch.setattr(chat.graph, "run_tool", flaky_tool)
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        _multi_tool_turn(
+            ("call_fail", "alumnos_con_c", '{"mostrar_bloque": true}'),
+            ("call_ok", "datos_del_colegio", '{"mostrar_bloque": true}'),
+        ),
+        text_turn("Con los datos del colegio puedo responder."),
+    )
+
+    events = await ask(client, me, thread["id"], "Secciones y alumnos")
+
+    assert [e["tipo"] for e in events if e["tipo"] == "tabla"] == ["tabla"]
+    sent_tools = [m for m in fake_llm.calls[-1] if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in sent_tools] == ["call_fail", "call_ok"]
+    assert "query failed" in sent_tools[0]["content"]
+    assert "total_secciones" in sent_tools[1]["content"]
+
+
+async def test_fuera_de_alcance_short_circuits_sibling_calls_and_blocks(
+    client: httpx.AsyncClient,
+    session: Session,
+    fake_llm: FakeLLM,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import chat.graph
+
+    called_db: list[str] = []
+
+    async def should_not_run(name: str, tool_input: Any, conn: Any) -> Any:
+        called_db.append(name)
+        raise AssertionError("DB tools must not execute when fuera_de_alcance is present")
+
+    monkeypatch.setattr(chat.graph, "run_tool", should_not_run)
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        _multi_tool_turn(
+            ("call_1", "datos_del_colegio", '{"mostrar_bloque": true}'),
+            ("call_2", "fuera_de_alcance", "{}"),
+        ),
+        text_turn("Siguiente pregunta ok."),
+    )
+
+    events = await ask(client, me, thread["id"], "¿Qué hay de almuerzo?")
+
+    assert called_db == []
+    assert [e for e in events if e["tipo"] == "tabla"] == []
+    assert "".join(e["delta"] for e in events if e["tipo"] == "texto") == OUT_OF_SCOPE
+    # Follow-up in the same thread must still see valid paired tool_call_ids.
+    await ask(client, me, thread["id"], "¿Y ahora sí del colegio?")
+    sent = fake_llm.calls[-1]
+    tool_msgs = [m for m in sent if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in tool_msgs] == ["call_1", "call_2"]

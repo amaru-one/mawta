@@ -1,6 +1,6 @@
-"""The blocks a tool can show the director (protocol v1): tabla, barras_apiladas, barras_variacion
-and matriz. The tool builds the block from the database and picks its kind; the model only decides
-whether it is shown (mostrar_bloque), never what it contains."""
+"""The blocks a tool can show the director (protocol v1): tabla, barras_apiladas, barras_variacion,
+matriz and lineas. The tool builds the block from the database and picks its kind; the model only
+decides whether it is shown (mostrar_bloque), never what it contains."""
 
 from typing import Any
 
@@ -53,5 +53,24 @@ def matrix(
         "filas": [
             {"grupo": group, "etiqueta": label, "celdas": cells} for group, label, cells in rows
         ],
+        "nota": note,
+    }
+
+
+def trend_lines(
+    title: str,
+    x_labels: list[str],
+    series: list[dict[str, Any]],
+    note: str,
+    *,
+    unit: str = "%",
+) -> dict[str, Any]:
+    """Multi-point temporal series (periods or ISO weeks); None is a missing point, never 0."""
+    return {
+        "tipo": "lineas",
+        "titulo": title,
+        "eje_x": x_labels,
+        "unidad": unit,
+        "series": series,
         "nota": note,
     }

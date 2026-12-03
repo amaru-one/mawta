@@ -691,6 +691,24 @@ CASES: tuple[Case, ...] = (
         no_args=("grado", "seccion"),
         source="seguimiento_inclusion para cumplimiento RVM 048-2024 num. 5.1.1.3",
     ),
+    # --- P2: temporal trend series (achievement across periods & weekly attendance) ----------
+    Case(
+        "base-evolucion-logro",
+        "¿Cómo evolucionaron los niveles de logro a lo largo de los periodos del año?",
+        BASE,
+        tools=("evolucion_temporal",),
+        no_args=("grado", "seccion", "area"),
+        source="evolucion_temporal (indicador=logro) sobre todos los periodos con niveles",
+    ),
+    Case(
+        "base-evolucion-asistencia",
+        "Muéstrame la evolución semanal de la asistencia en el colegio.",
+        BASE,
+        tools=("evolucion_temporal",),
+        no_args=("grado", "seccion", "area"),
+        period=False,
+        source="evolucion_temporal (indicador=asistencia_semanal) por semana ISO",
+    ),
 )
 
 BY_ID: dict[str, Case] = {case.id: case for case in CASES}

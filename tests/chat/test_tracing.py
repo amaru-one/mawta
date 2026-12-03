@@ -131,3 +131,55 @@ async def test_a_failing_tool_marks_its_span_as_an_error(
 
     tool = next(s for s in exporter.get_finished_spans() if s.name == "datos_del_colegio")
     assert "ERROR" in _text(tool) and "not valid JSON" in _text(tool)
+
+
+async def test_parallel_tools_keep_question_span_as_parent(
+    chat_client_for: Any,
+    session: Session,
+    fake_llm: FakeLLM,
+    langfuse: tuple[LangfuseTracer, InMemorySpanExporter],
+):
+    from chat.llm import ModelTurn
+
+    tracer, exporter = langfuse
+    exporter.clear()
+    client: httpx.AsyncClient = await chat_client_for(fake_llm, chat_tracer=tracer)
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        ModelTurn(
+            message={
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "datos_del_colegio", "arguments": "{}"},
+                    },
+                    {
+                        "id": "call_2",
+                        "type": "function",
+                        "function": {"name": "resumen_de_niveles", "arguments": "{}"},
+                    },
+                ],
+            },
+            stop_reason="tool_calls",
+            model="fake-model",
+            input_tokens=100,
+            output_tokens=12,
+        ),
+        text_turn("Listo con ambos resultados."),
+    )
+
+    await ask(client, me, thread["id"], "Secciones y resumen de niveles")
+    tracer.flush()
+
+    spans = {s.name: s for s in exporter.get_finished_spans()}
+    assert set(spans) == {"chat.question", "datos_del_colegio", "resumen_de_niveles"}
+    question = spans["chat.question"]
+    assert question.context is not None
+    for tool_name in ("datos_del_colegio", "resumen_de_niveles"):
+        tool_span = spans[tool_name]
+        assert tool_span.parent is not None
+        assert tool_span.parent.span_id == question.context.span_id
