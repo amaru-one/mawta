@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from chat.prompt import SchoolContext
 from chat.suggestions import suggest_follow_ups
+from chat.tools.blocks import present_blocks
 from db import fetch_one, scalar
 from mawta_schema import api_views as v
 from mawta_schema.tables import ChatMessage, ChatMessageFeedback, ChatQuestionBank, ChatThread
@@ -100,11 +101,13 @@ async def list_messages(
     )
     out: list[dict[str, Any]] = []
     for r in rows.mappings():
+        raw_blocks = r["blocks"] if isinstance(r["blocks"], list) else []
+        shown_blocks = present_blocks(raw_blocks, r["id"]) if r["author"] == "mawta" else raw_blocks
         msg: dict[str, Any] = {
             "id": r["id"],
             "author": r["author"],
             "protocol_version": r["protocol_version"],
-            "blocks": r["blocks"],
+            "blocks": shown_blocks,
             "created_at": r["created_at"],
         }
         if r["author"] == "mawta":
@@ -123,6 +126,47 @@ async def list_messages(
             )
         out.append(msg)
     return out
+
+
+async def get_message_block(
+    conn: AsyncConnection,
+    user_id: UUID,
+    thread_id: UUID,
+    message_id: UUID,
+    block_index: int,
+) -> dict[str, Any] | None:
+    """One stored data block from a Mawta answer owned by the director, for the dedicated view."""
+    if block_index < 0:
+        return None
+    row = await fetch_one(
+        conn,
+        select(M.id, M.thread_id, M.blocks, M.created_at, T.title.label("thread_title"))
+        .join(T, T.id == M.thread_id)
+        .where(
+            M.id == message_id,
+            M.thread_id == thread_id,
+            M.user_id == user_id,
+            M.author == "mawta",
+            T.user_id == user_id,
+            T.deleted_at.is_(None),
+        ),
+    )
+    if row is None:
+        return None
+    stored = row["blocks"]
+    if not isinstance(stored, list) or block_index >= len(stored):
+        return None
+    block = stored[block_index]
+    if not isinstance(block, dict) or block.get("tipo") in ("texto", "error", "enlace_bloque"):
+        return None
+    return {
+        "thread_id": row["thread_id"],
+        "thread_title": row["thread_title"],
+        "message_id": row["id"],
+        "block_index": block_index,
+        "created_at": row["created_at"],
+        "block": block,
+    }
 
 
 async def get_mawta_message(

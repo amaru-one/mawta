@@ -20,7 +20,7 @@ __all__ = ["BY_ID", "CASES", "CATEGORIES", "FILTERS", "OUT_OF_SCOPE", "Case"]
 
 # The parameters that narrow a tool's scope. A filter the director did not ask for is the failure
 # seen first in the demo («¿Quiénes están en riesgo?» answered for 1ro A and Matemática only).
-FILTERS = ("grado", "seccion", "area", "alumno", "docente")
+FILTERS = ("grado", "seccion", "area", "alumno", "docente", "menciona")
 
 
 @dataclass(frozen=True)
@@ -610,6 +610,51 @@ CASES: tuple[Case, ...] = (
         no_args=("area", "alumno"),
         period=False,
         source="notas_de_voz_docentes con transcripciones completas para una docente",
+    ),
+    Case(
+        "base-notas-voz-alumno-trimestres",
+        "¿Qué dicen los profesores sobre Alexa Salas Vilca en el primer y el segundo trimestre?",
+        BASE,
+        tools=("notas_de_voz_docentes",),
+        args={"alumno": ("alexa", "salas")},
+        no_args=("area", "docente"),
+        facts=("primer|t-i", "segundo|t-ii"),
+        period=False,
+        source="notas_de_voz_docentes con alumno: todas sus notas con su periodo (perfil riesgo, "
+        "3S-A, PERFILES.md)",
+    ),
+    Case(
+        "base-notas-voz-tema",
+        "¿De qué alumnos de 3.° A de secundaria dicen los docentes que se distraen?",
+        BASE,
+        tools=("buscar_en_notas_de_voz",),
+        args={"consulta": ("distra",), "seccion": ("3",)},
+        no_args=("alumno", "docente", "menciona"),
+        period=False,
+        source="buscar_en_notas_de_voz por tema en una sección; las notas del demo hablan de "
+        "distracción (textos/notas.jsonl)",
+    ),
+    Case(
+        "base-notas-voz-alumno-tema",
+        "¿Qué dicen los docentes sobre la participación de Alexa Salas Vilca?",
+        BASE,
+        tools=("buscar_en_notas_de_voz", "notas_de_voz_docentes"),
+        args={"alumno": ("alexa", "salas")},
+        no_args=("docente", "menciona"),
+        period=False,
+        source="un tema dentro de un alumno: buscar_en_notas_de_voz con alumno y consulta (o "
+        "todas sus notas)",
+    ),
+    Case(
+        "base-notas-voz-menciona",
+        "¿En qué notas de voz de otros alumnos se menciona a Alexa Salas Vilca?",
+        BASE,
+        tools=("buscar_en_notas_de_voz",),
+        args={"menciona": ("alexa", "salas")},
+        no_args=("alumno", "docente"),
+        period=False,
+        source="buscar_en_notas_de_voz con menciona; el seed del demo no trae filas de "
+        "voice_note_redactions, así que solo se comprueban la tool y el argumento",
     ),
     Case(
         "base-participacion-docentes",

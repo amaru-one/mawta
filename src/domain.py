@@ -59,6 +59,7 @@ CONCLUSION_FINAL = "final"
 
 # jobs.kind
 JOB_KIND_VOICE_NOTE_TRANSCRIBE = "voice_note.transcribe"
+JOB_KIND_VOICE_NOTE_EMBED = "voice_note.embed"
 JOB_KIND_AGENT_GENERATE = "agent.generate"
 
 # memberships.role and user_sessions.role

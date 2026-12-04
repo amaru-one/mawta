@@ -94,6 +94,15 @@ class Settings(BaseSettings):
     agent_timeout: Duration = 90.0
     agent_deadline: Duration = 300.0
 
+    # The voice-note search (chat tool buscar_en_notas_de_voz): an OpenAI-compatible embeddings
+    # model, "provider:model" like the agents. Empty = no semantic search: notes are not embedded
+    # and the tool searches the transcripts by text only. EMBEDDING_QUERY_PREFIX goes before the
+    # director's question only (Qwen3-Embedding and e5 want an instruction there). The question
+    # is embedded inside the chat's transaction, so EMBEDDING_TIMEOUT stays short.
+    embedding_model: str = ""
+    embedding_query_prefix: str = ""
+    embedding_timeout: Duration = 5.0
+
     session_cookie_name: str = "mawta_session"
     # Fails closed: Secure unless a dev .env turns it off.
     session_cookie_secure: bool = True
@@ -146,6 +155,12 @@ class Settings(BaseSettings):
             raise ValueError(f"must be one of {REASONING_EFFORTS[1:]} or empty")
         return value
 
+    @field_validator("embedding_query_prefix")
+    @classmethod
+    def _escapes(cls, value: str) -> str:
+        # An env file cannot hold a newline: "\n" written in it means one.
+        return value.replace("\\n", "\n")
+
     @field_validator("chat_quantizations")
     @classmethod
     def _quantizations(cls, value: list[str]) -> list[str]:
@@ -155,7 +170,11 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "planning_agent_model", "redaction_agent_model", "conclusions_agent_model", "chat_model"
+        "planning_agent_model",
+        "redaction_agent_model",
+        "conclusions_agent_model",
+        "chat_model",
+        "embedding_model",
     )
     @classmethod
     def _provider_model(cls, value: str) -> str:
@@ -200,6 +219,14 @@ class Settings(BaseSettings):
     def chat_ready(self) -> bool:
         """The chat has a model and its provider has what it needs."""
         ref = self.chat_model_ref()
+        return ref is not None and configured(ref, self.endpoints())
+
+    def embedding_model_ref(self) -> ModelRef | None:
+        return parse(self.embedding_model) if self.embedding_model else None
+
+    def embedding_ready(self) -> bool:
+        """The voice-note search has an embeddings model and its provider has what it needs."""
+        ref = self.embedding_model_ref()
         return ref is not None and configured(ref, self.endpoints())
 
     def agent_reasoning_effort(self, agent: str) -> str:

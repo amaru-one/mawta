@@ -65,8 +65,8 @@ async def test_an_abandoned_stream_still_saves_the_whole_answer(
     assert chat.answering == 0, "the slot is released once the answer is saved"
     messages = (await client.get(f"/threads/{thread['id']}/messages", headers=me)).json()
     assert [m["author"] for m in messages] == ["director", "mawta"]
-    assert [b["tipo"] for b in messages[1]["blocks"]] == ["tabla", "texto"]
-    assert messages[1]["blocks"][1]["md"] == "Tres secciones: 2do A, 3ro A y 5to B."
+    assert [b["tipo"] for b in messages[1]["blocks"]] == ["texto", "tabla"]
+    assert messages[1]["blocks"][0]["md"] == "Tres secciones: 2do A, 3ro A y 5to B."
     # The events were produced anyway, ending with `fin` and the close marker.
     produced: list[dict[str, str] | None] = []
     while not events.empty():

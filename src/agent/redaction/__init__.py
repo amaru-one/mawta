@@ -10,6 +10,7 @@ records one voice_note_redactions row per replacement, and decides from the refe
 the note belongs to its assigned student.
 """
 
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -170,9 +171,17 @@ def _str(value: Any) -> str:
     return value
 
 
+# Runs in the sweep's transaction once a note has its redacted transcript (the registry queues the
+# note's search vector with it when the voice-note search has a model).
+AfterSweep = Callable[[AsyncConnection, UUID, str], Awaitable[None]]
+
+
 class RedactionAgent:
     name: str = NAME
     prompt_version: str = PROMPT_VERSION
+
+    def __init__(self, after: Sequence[AfterSweep] = ()) -> None:
+        self.after = tuple(after)
 
     async def prepare(self, conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
         if gen["voice_note_id"] is None:
@@ -285,6 +294,9 @@ class RedactionAgent:
                     ),
                 )
         await repo.set_voice_note_attribution(conn, st.voice_note_id, redacted, status, reason)
+        if redacted is not None and redacted.strip():
+            for hook in self.after:
+                await hook(conn, st.voice_note_id, redacted)
         action = (
             "voice_note.attribution_discarded"
             if status == repo.ATTRIBUTION_DISCARDED

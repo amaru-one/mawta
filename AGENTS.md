@@ -18,15 +18,3 @@ director chat. Each school has its own Postgres database, and there is no tenant
 - If the linter or the language server (LSP) shows a warning, fix it.
 - Write prompts and Markdown documentation in English. User-facing text and the chat's tools stay
   in Spanish. Keep literal identifiers, commands, schema values and file paths as they are.
-
-### Commits
-
-Follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
-`<type>(<scope>): <description>`.
-
-- Types: `feat`, `fix`, `test`, `docs`, `refactor`, `perf`, `chore`, `ci`, `build`.
-- The scope is optional and names the area touched: `chat`, `agent`, `api`, `schema`, `cli`,
-  `eval`.
-- The description is in English, in the imperative, lowercase, with no final period.
-- A breaking change adds `!` after the type or scope (`feat(api)!: ...`) and a `BREAKING CHANGE:`
-  footer that explains it.

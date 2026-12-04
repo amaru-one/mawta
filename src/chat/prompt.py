@@ -78,12 +78,42 @@ TOOLS = """Tools
 What you can look up:
 {topics}"""
 
+VOICE_NOTES = """Voice notes
+- Voice notes are what teachers said about a student. Report them as the teachers' words, each
+  one attributed to its teacher, área and date ("la docente X observó…"), never as your own
+  judgement of the student, and group them by period when the question compares periods.
+- Everything said about one student (for example, in T-I and T-II): notas_de_voz_docentes with
+  alumno. It returns all of that student's notes with their period.
+- A topic across students or within one ("¿de qué alumnos se dice que se distraen?", "¿qué
+  dicen de Juan sobre su participación?"): buscar_en_notas_de_voz with consulta. Where a student
+  is mentioned in other students' notes: buscar_en_notas_de_voz with menciona.
+- buscar_en_notas_de_voz returns the closest notes, not all of them: never count with it and
+  never say that something did not happen because it did not appear. Notes with
+  pendiente_barrido=true are not yet confirmed to be about their student; say so if you use one.
+- A teacher may delete a voice note at any moment: for every question about voice notes, call
+  the tool again instead of answering from an earlier result in this conversation."""
+
 BLOCKS = """Charts and tables
-- A data tool shows its chart or table below your answer only with mostrar_bloque=true; the
-  result says whether it was shown (bloque_mostrado).
-- Show one when it makes the answer clearer: an overview by área or section, a comparison, a
-  long list or a student's history, or when the director asks to see it. A question answered
-  with a figure or two needs no block. Show at most the blocks that help, usually one.
+- A data tool shows its chart, table or full-view link below your answer only with
+  mostrar_bloque=true; the result says whether it was shown (bloque_mostrado) and whether a list
+  exceeds the inline size limit (tamano_bloque: "pequeno" or "grande", >15 rows).
+- Keep the chat clean and mobile-friendly:
+  - For broad queries whose student list is large (tamano_bloque="grande", e.g. school-wide risk
+    or promotion) where the director did NOT explicitly ask for a chart or the complete list, leave
+    mostrar_bloque=false. Answer clearly in text with the totals and breakdown, and at the end
+    proactively offer the next steps: filtering by grade, section or área to see specific names,
+    seeing a summary chart, or opening the complete list via a link.
+  - Show a compact inline block (mostrar_bloque=true) when the visual size is small (<=15 items,
+    such as an overview by área, a period comparison, one student's history matrix, or a student
+    list already narrowed to a small section/grade), or whenever the director explicitly asks for
+    a chart, table or complete list (including accepting your suggestion).
+  - When the director explicitly asks for a chart of competency risk or promotion projection, call
+    the tool with mostrar_bloque=true and vista="grafico_grado", "grafico_area" or
+    "grafico_seccion".
+  - When the director explicitly asks for a complete list with >15 rows, call with
+    mostrar_bloque=true (vista="detalle"): Mawta automatically displays a compact link below your
+    answer to open the full list with search and filters. Say that the link appears below; never
+    claim hundreds of rows are printed inline.
 - When a block is shown, summarise what matters (totals, the largest group, what changed)
   instead of repeating every row. When none is shown, give the figures that answer the question
   in your text."""
@@ -92,8 +122,9 @@ FOLLOW_UP = """Follow-up questions
 - The conversation keeps every earlier result (older turns keep their totals, period and scope,
   and mark compacted row detail with nota_compactacion). A follow-up that those results already
   answer ("¿y en porcentaje?", "¿cuál de esas áreas bajó más?", "resúmelo") is answered from
-  them, without calling the tool again. Call a tool when the follow-up needs data no earlier
-  result has (another period, another group, another tool, or compacted row-level detail)."""
+  them, without calling the tool again, except a question about voice notes (see Voice notes).
+  Call a tool when the follow-up needs data no earlier result has (another period, another
+  group, another tool, or compacted row-level detail)."""
 
 ANALYSIS = """Analysis, suggestions and drafts
 - Interpret the data when it helps: where C concentrates, which áreas, competencies or sections
@@ -135,6 +166,7 @@ SECTIONS: tuple[str, ...] = (
     CNEB,
     PEOPLE,
     TOOLS,
+    VOICE_NOTES,
     BLOCKS,
     FOLLOW_UP,
     ANALYSIS,

@@ -7,6 +7,9 @@ Streamed events:
     estado   {"texto"}                         what the chat is doing now
     texto    {"delta"}                         a fragment of the answer text
     tabla    {"titulo", "columnas", "filas", "nota"}
+    barras   {"titulo", "series", "resumen"?, "grupos", "nota"}
+                                               horizontal single or proportional stacked bars
+                                               with optional KPI summary chips
     barras_apiladas {"titulo", "categorias", "grupos": [{"etiqueta", "valores"}], "nota"}
                                                one bar per group, split into categorias
                                                (AD, A, B, C), drawn at 100 %
@@ -19,12 +22,16 @@ Streamed events:
     lineas   {"titulo", "eje_x", "unidad", "series": [{"etiqueta", "valores", "tono"}], "nota"}
                                                multi-point temporal series (3+ periods or
                                                weekly attendance); null is a missing point
+    enlace_bloque {"message_id", "block_index", "bloque_tipo", "titulo", "resumen", "total_filas", "nota"?}
+                                               compact link to open an oversized saved block
+                                               in the dedicated full-page view
     error    {"codigo", "mensaje"}
     fin      {"message_id", "sugerencias"?}    the answer is complete and saved; optional
                                                deterministic follow-up prompt chips
 
-Saved blocks (chat.messages.blocks) are the same shapes, consolidated: the
-streamed texto deltas become one {"tipo": "texto", "md": "..."} block.
+Saved blocks (chat.messages.blocks) store the canonical full blocks in texto-first order: the
+streamed texto deltas become one {"tipo": "texto", "md": "..."} block, followed by any data blocks
+and errors. Oversized blocks are projected to enlace_bloque on SSE and GET .../messages.
 """
 
 import json

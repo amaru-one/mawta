@@ -186,6 +186,11 @@ def _chat_routes() -> list[tuple[str, str, Handler]]:
         ("PATCH", "/threads/{threadID}", chat_routes.handle_rename_thread),
         ("DELETE", "/threads/{threadID}", chat_routes.handle_delete_thread),
         ("GET", "/threads/{threadID}/messages", chat_routes.handle_list_messages),
+        (
+            "GET",
+            "/threads/{threadID}/messages/{messageID}/blocks/{blockIndex}",
+            chat_routes.handle_get_message_block,
+        ),
         ("POST", "/threads/{threadID}/messages", chat_routes.handle_ask),
         ("PUT", "/messages/{messageID}/feedback", chat_routes.handle_put_feedback),
         ("DELETE", "/messages/{messageID}/feedback", chat_routes.handle_delete_feedback),

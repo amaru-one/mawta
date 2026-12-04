@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -75,6 +76,12 @@ class VoiceNote(Base):
             "voice_notes_teacher_idx",
             "teacher_id",
             "recorded_at",
+            postgresql_where=text("(deleted_at IS NULL)"),
+        ),
+        Index(
+            "voice_notes_transcript_fts_idx",
+            text("to_tsvector('spanish'::regconfig, transcript)"),
+            postgresql_using="gin",
             postgresql_where=text("(deleted_at IS NULL)"),
         ),
         Index(
@@ -226,6 +233,38 @@ class VoiceNoteRedaction(Base):
         DateTime(timezone=True), server_default=text("now()")
     )
     updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()")
+    )
+
+
+class VoiceNoteEmbedding(Base):
+    __tablename__ = "voice_note_embeddings"
+    __table_args__ = (
+        PrimaryKeyConstraint("voice_note_id", name="voice_note_embeddings_pkey"),
+        ForeignKeyConstraint(
+            ["voice_note_id"],
+            ["voice_notes.id"],
+            name="voice_note_embeddings_voice_note_fk",
+            ondelete="CASCADE",
+        ),
+        {
+            "comment": "DATOS PERSONALES DE MENORES (derivado). El vector de búsqueda semántica de una nota de voz, calculado sobre transcript_redacted (los nombres ya reemplazados), para que el chat de dirección encuentre notas por significado. Solo sirve para buscar: nunca se muestra. Una fila vale mientras text_hash coincida con md5(voice_notes.transcript_redacted); si la nota se reasigna o se vuelve a barrer, la vista chat_api.voice_note_passages deja de usarla hasta que se recalcula."
+        },
+    )
+
+    voice_note_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    model: Mapped[str] = mapped_column(
+        Text,
+        comment='El modelo que calculó el vector, como "provider:model". La búsqueda solo compara vectores del modelo configurado en EMBEDDING_MODEL.',
+    )
+    text_hash: Mapped[str] = mapped_column(
+        Text, comment="md5 del transcript_redacted que se convirtió en vector."
+    )
+    embedding: Mapped[Any] = mapped_column(
+        Vector(),
+        comment="El vector. Sin dimensión fija, para que cambiar de modelo no exija una migración (con un colegio por base, la búsqueda exacta sin índice basta).",
+    )
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
 

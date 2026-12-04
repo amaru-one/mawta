@@ -39,6 +39,7 @@ from onboarding import load as loader
 from onboarding import spec as spec_mod
 from onboarding.validate import validate
 from settings import Settings
+from worker.handlers.embed import backfill
 
 log = logging.getLogger("mawta.chat-eval")
 
@@ -172,6 +173,7 @@ async def ask(
                 "db": db,
                 "ctx": ctx,
                 "trace": trace,
+                "deps": service.tool_deps(),
             }
         }
         graph_input = {
@@ -296,6 +298,11 @@ async def run_bank(
         )
         if client is not None:
             ensure_dataset(client, cases)
+        if service.embedder is not None:
+            # The demo's notes arrive already swept but without vectors: embed them once, so
+            # buscar_en_notas_de_voz searches by meaning as it does in the app.
+            log_line("vectores de las notas de voz (EMBEDDING_MODEL)…")
+            await backfill(db, service.embedder, log=lambda _line: None)
         actor = uuid.uuid4()
         ctx = RequestCtx(actor_id=actor, request_id="chat-eval", role="director")
         async with db.chat_tx(ctx) as conn:

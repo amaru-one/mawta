@@ -26,6 +26,7 @@ from chat.protocol import event, to_sse
 from chat.service import ChatService, daily_limit
 from chat.status import question_status
 from chat.suggestions import suggest_follow_ups
+from chat.tools.blocks import present_blocks
 from db import Database, RequestCtx
 from errors import AppError
 from web import api_of, ctx_of, no_content, path_uuid, read_json, write_json
@@ -52,6 +53,10 @@ def _not_found() -> AppError:
 
 def _message_not_found() -> AppError:
     return AppError(404, "message_not_found", "no encontramos esa respuesta")
+
+
+def _block_not_found() -> AppError:
+    return AppError(404, "block_not_found", "no encontramos ese detalle")
 
 
 def _feedback_payload(body: dict[str, Any]) -> tuple[int, str | None, str | None]:
@@ -143,6 +148,22 @@ async def handle_list_messages(request: Request) -> Response:
         if await repo.get_thread(conn, user, thread_id) is None:
             raise _not_found()
         return write_json(await repo.list_messages(conn, user, thread_id))
+
+
+async def handle_get_message_block(request: Request) -> Response:
+    db, ctx, user = _director(request)
+    thread_id = path_uuid(request, "threadID")
+    message_id = path_uuid(request, "messageID")
+    raw_index = request.path_params.get("blockIndex", "")
+    try:
+        block_index = int(raw_index)
+    except ValueError:
+        raise _block_not_found() from None
+    async with db.chat_tx(ctx) as conn:
+        item = await repo.get_message_block(conn, user, thread_id, message_id, block_index)
+    if item is None:
+        raise _block_not_found()
+    return write_json(item)
 
 
 async def handle_put_feedback(request: Request) -> Response:
@@ -246,7 +267,9 @@ async def _answer(
     assert ctx.actor_id is not None
     try:
         started = time.monotonic()
-        blocks: list[dict[str, Any]] = []
+        text_blocks: list[dict[str, Any]] = []
+        pending_blocks: list[dict[str, Any]] = []
+        error_blocks: list[dict[str, Any]] = []
         text: list[str] = []
         tool_calls: list[dict[str, Any]] = []
         usage_model: str | None = None
@@ -255,7 +278,7 @@ async def _answer(
 
         def flush_text() -> None:
             if "".join(text).strip():
-                blocks.append({"tipo": "texto", "md": "".join(text)})
+                text_blocks.append({"tipo": "texto", "md": "".join(text)})
             text.clear()
 
         await events.put(to_sse(event("estado", texto="Pensando…")))
@@ -273,6 +296,7 @@ async def _answer(
                     "db": db,
                     "ctx": ctx,
                     "trace": trace,
+                    "deps": chat.tool_deps(),
                 }
             }
             graph_input = {
@@ -289,17 +313,9 @@ async def _answer(
                     elif kind == "status":
                         await events.put(to_sse(event("estado", texto=chunk["texto"])))
                     elif kind == "block":
-                        flush_text()
-                        shown = chunk["block"]
-                        blocks.append(shown)
-                        await events.put(
-                            to_sse(
-                                event(
-                                    shown["tipo"],
-                                    **{k: v for k, v in shown.items() if k != "tipo"},
-                                )
-                            )
-                        )
+                        # Hold data blocks until the answer text finishes so they always appear
+                        # below the explanation (and oversized blocks can carry message_id).
+                        pending_blocks.append(chunk["block"])
                     elif kind == "tool_call":
                         tool_calls.append({k: v for k, v in chunk.items() if k != "kind"})
                     elif kind == "usage":
@@ -313,7 +329,7 @@ async def _answer(
                             "codigo": chunk["codigo"],
                             "mensaje": chunk["mensaje"],
                         }
-                        blocks.append(failure)
+                        error_blocks.append(failure)
                         stop_reason = f"error:{chunk['codigo']}"
                         await events.put(
                             to_sse(event("error", codigo=chunk["codigo"], mensaje=chunk["mensaje"]))
@@ -326,16 +342,17 @@ async def _answer(
                     "codigo": "respuesta_fallida",
                     "mensaje": "No pudimos responder ahora. Inténtalo de nuevo en unos segundos.",
                 }
-                blocks.append(failure)
+                error_blocks.append(failure)
                 stop_reason = "error:respuesta_fallida"
                 await events.put(
                     to_sse(event("error", codigo=failure["codigo"], mensaje=failure["mensaje"]))
                 )
             flush_text()
+            stored_blocks = [*text_blocks, *pending_blocks, *error_blocks]
             latency_ms = int((time.monotonic() - started) * 1000)
             trace.finish(
-                answer="\n\n".join(b["md"] for b in blocks if b["tipo"] == "texto"),
-                blocks=blocks,
+                answer="\n\n".join(b["md"] for b in text_blocks),
+                blocks=stored_blocks,
                 latency_ms=latency_ms,
                 stop_reason=stop_reason,
             )
@@ -346,7 +363,7 @@ async def _answer(
                 conn,
                 ctx.actor_id,
                 thread_id,
-                blocks,
+                stored_blocks,
                 json.loads(json.dumps(tool_calls, default=str)),
                 usage_model,
                 input_tokens,
@@ -358,7 +375,18 @@ async def _answer(
                 tool_calls, failed=stop_reason != "ok", earlier=earlier
             )
             await repo.add_question(conn, question_id, question, status, tool_name)
-        suggestions = suggest_follow_ups(tool_calls, blocks, stop_reason=stop_reason)
+        for shown in present_blocks(stored_blocks, message_id):
+            if shown["tipo"] in ("texto", "error"):
+                continue
+            await events.put(
+                to_sse(
+                    event(
+                        shown["tipo"],
+                        **{k: v for k, v in shown.items() if k != "tipo"},
+                    )
+                )
+            )
+        suggestions = suggest_follow_ups(tool_calls, stored_blocks, stop_reason=stop_reason)
         await events.put(to_sse(event("fin", message_id=str(message_id), sugerencias=suggestions)))
     except Exception:
         # Saving failed: the stream ends without `fin`; the question is kept, the UI offers retry.

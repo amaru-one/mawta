@@ -9,6 +9,7 @@ from sqlalchemy import (
     SQLColumnExpression,
     Text,
     case,
+    delete,
     func,
     literal,
     or_,
@@ -29,6 +30,7 @@ from mawta_schema.tables import (
     SectionMembership,
     Student,
     VoiceNote,
+    VoiceNoteEmbedding,
 )
 from repo.roster import roster_as_of
 
@@ -335,7 +337,12 @@ def _live_voice_note(voice_note_id: UUID):
 
 
 async def delete_voice_note(conn: AsyncConnection, voice_note_id: UUID) -> None:
+    """Soft-delete the note. Its search vector goes too: the chat's view already hides a deleted
+    note, but a vector of a note nobody may read has no reason to stay."""
     await _one_row_or_not_found(conn, _live_voice_note(voice_note_id).values(deleted_at=func.now()))
+    await conn.execute(
+        delete(VoiceNoteEmbedding).where(VoiceNoteEmbedding.voice_note_id == voice_note_id)
+    )
 
 
 async def set_voice_note_transcript(

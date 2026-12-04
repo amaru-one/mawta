@@ -14,6 +14,7 @@ dependencies = [
     "langgraph>=1.2.16",
     "langgraph-checkpoint-postgres>=3.2.0",
     "openai>=3.40.0",
+    "pgvector>=0.4",
     "psycopg[binary,pool]>=3.3.8",
     "pydantic-settings>=2.16.0",
     "python-multipart>=0.0.20",
@@ -29,6 +30,7 @@ useradd = "cli.useradd:main"
 onboard = "cli.onboard:main"
 chat-eval = "cli.chat_eval:main"
 chat-review = "cli.chat_review:main"
+embed-notes = "cli.embed_notes:main"
 
 [build-system]
 requires = ["hatchling>=1.27.0"]

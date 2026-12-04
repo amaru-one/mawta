@@ -4,6 +4,7 @@ They live in their own MetaData so Alembic never tries to create them as tables;
 views themselves are defined in mawta_schema.views.
 """
 
+from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     Column,
@@ -343,6 +344,44 @@ voice_notes = Table(
     Column("transcription_status", Text),
     Column("attribution_status", Text),
     Column("transcript", Text),
+)
+
+voice_note_passages = Table(
+    "voice_note_passages",
+    api_views,
+    Column("voice_note_id", UUID(as_uuid=True)),
+    Column("teacher_id", UUID(as_uuid=True)),
+    Column("teacher", Text),
+    Column("student_id", UUID(as_uuid=True)),
+    Column("full_name", Text),
+    Column("class_id", UUID(as_uuid=True)),
+    Column("academic_year", SmallInteger),
+    Column("academic_year_status", Text),
+    Column("term_id", UUID(as_uuid=True)),
+    Column("term_sequence", SmallInteger),
+    Column("term_name", Text),
+    Column("term_short_name", Text),
+    Column("grade", Text),
+    Column("grade_long", Text),
+    Column("grade_ordinal", SmallInteger),
+    Column("stage", Text),
+    Column("section_id", UUID(as_uuid=True)),
+    Column("section", Text),
+    Column("section_name", Text),
+    Column("subject_code", Text),
+    Column("subject_name", Text),
+    Column("recorded_at", DateTime(timezone=True)),
+    Column("attribution_status", Text),
+    Column("transcript", Text),
+    Column("embedding_model", Text),
+    Column("embedding", Vector()),
+)
+
+voice_note_mentions = Table(
+    "voice_note_mentions",
+    api_views,
+    Column("voice_note_id", UUID(as_uuid=True)),
+    Column("mentioned_student_id", UUID(as_uuid=True)),
 )
 
 teacher_activity = Table(

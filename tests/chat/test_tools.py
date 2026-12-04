@@ -1,13 +1,23 @@
 """The data tools against tests/fixtures_levels.py: one case per rule of the glossary, the
 resolution of what the director wrote, and when a tool shows its block (mostrar_bloque)."""
 
+import json
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
-from chat.tools import REGISTRY, TOOL_STATUS, TOOLS, TOPICS, ToolOutcome, block_requested, run_tool
-from chat.tools.base import MOSTRAR_BLOQUE, Clarify, Param, Tool, shown
+from chat.tools import (
+    REGISTRY,
+    TOOL_STATUS,
+    TOOLS,
+    TOPICS,
+    ToolOutcome,
+    block_requested,
+    competency_risk,
+    run_tool,
+)
+from chat.tools.base import MOSTRAR_BLOQUE, Clarify, Param, Tool, rows_for_model, shown
 from chat.tools.compare_periods import pick_terms, variation
 from chat.tools.levels import Group, percentages
 from chat.tools.promotion import Area, project_end_of_cycle, project_mid_cycle, rule_for
@@ -44,7 +54,7 @@ async def call(
         await db.close()
 
 
-def test_twenty_one_tools_each_with_a_status_and_closed_parameters():
+def test_twenty_two_tools_each_with_a_status_and_closed_parameters():
     names = [t["function"]["name"] for t in TOOLS]
     assert names == [
         "datos_del_colegio",
@@ -61,6 +71,7 @@ def test_twenty_one_tools_each_with_a_status_and_closed_parameters():
         "asistencia",
         "experiencias_y_criterios",
         "notas_de_voz_docentes",
+        "buscar_en_notas_de_voz",
         "participacion_docentes",
         "estado_cierre_periodo",
         "ficha_integral_alumno",
@@ -449,20 +460,93 @@ async def test_risk_counts_consecutive_c_and_a_period_without_level_breaks_it(ch
     out = await call(chat_url, "riesgo_por_competencia", show=True)
 
     assert out.result["hasta_el_periodo"] == "Bimestre III"
-    assert [(r["alumno"], r["competencia"][:6], r["racha"], r["periodos"])
-            for r in out.result["filas"]] == [
-        ("Ana Alvarez Ruiz", "MAT-C1", 3, ["B-I", "B-II", "B-III"]),
-        ("Carla Cordova Ttito", "MAT-C2", 2, ["B-II", "B-III"]),
-    ]  # fmt: skip
+    # The model reads codes; ×N marks a streak longer than the minimum (2).
+    assert [
+        (r["alumno"], r["cantidad_competencias"], r["competencias"]) for r in out.result["filas"]
+    ] == [
+        ("Ana Alvarez Ruiz", 1, ["MAT-C1×3"]),
+        ("Carla Cordova Ttito", 1, ["MAT-C2"]),
+    ]
+    names = out.result["nombres_competencias"]
+    assert list(names) == ["MAT-C1", "MAT-C2"]
+    assert all(name and "·" not in name for name in names.values())
+    assert "racha_minima" in out.result["formato_competencias"]
     # Bruno: C, —, C (broken). Diego: C, C, B (ends in B). Fabiola: one period only.
     assert out.result["alumnos_en_riesgo"] == 2
-    assert out.blocks[0]["columnas"] == ["Alumno", "Sección", "Competencia", "Racha", "Periodos"]
+    assert out.result["total_casos_en_riesgo"] == 2
+    assert out.result["tamano_bloque"] == "pequeno"
+    # The director's table keeps the full detail: names, streaks and periods.
+    assert out.blocks[0]["columnas"] == ["Alumno", "Sección", "Competencias", "Detalle"]
+    assert out.blocks[0]["filas"][0][0] == "Ana Alvarez Ruiz"
+    assert out.blocks[0]["filas"][0][3] == f"MAT-C1 · {names['MAT-C1']} (3: B-I, B-II, B-III)"
+
+
+def _risk_case(student: int, code: str, streak: int) -> dict[str, Any]:
+    return {
+        "student_id": student,
+        "full_name": f"Alumno {student:03d}",
+        "section_name": f"{student % 6 + 1}ro A de primaria",
+        "competency_code": code,
+        "competency_name": f"Nombre largo de la competencia {code} del área",
+        "streak": streak,
+    }
+
+
+def test_risk_model_rows_put_the_most_affected_students_first():
+    found = [
+        _risk_case(1, "MAT-C1", 2),
+        _risk_case(2, "MAT-C1", 2),
+        _risk_case(2, "COM-C1", 2),
+        _risk_case(3, "MAT-C1", 3),
+        _risk_case(4, "COM-C1", 2),
+    ]
+    rows, names = competency_risk.compact_student_rows(found, 2)
+
+    # More competencies first; same count: the longer streak; then the original (grade) order.
+    assert [(r["alumno"], r["competencias"]) for r in rows] == [
+        ("Alumno 002", ["MAT-C1", "COM-C1"]),
+        ("Alumno 003", ["MAT-C1×3"]),
+        ("Alumno 001", ["MAT-C1"]),
+        ("Alumno 004", ["COM-C1"]),
+    ]
+    assert names == {
+        "MAT-C1": "Nombre largo de la competencia MAT-C1 del área",
+        "COM-C1": "Nombre largo de la competencia COM-C1 del área",
+    }
+
+
+def test_risk_model_rows_stay_small_for_the_whole_school():
+    # Like the demo school: 131 students, 708 cases over 30 competencies.
+    codes = [f"{area}-C{n}" for area in ("MAT", "COM", "CYT", "PS", "ING", "EPT") for n in range(5)]
+    found = [
+        _risk_case(student, codes[(student + k) % len(codes)], 2 + (k == 0 and student % 4 == 0))
+        for student in range(131)
+        for k in range(5 + (student % 3 == 0) * 3)
+    ][:708]
+    rows, _ = competency_risk.compact_student_rows(found, 2)
+
+    visible = rows_for_model(rows)["filas"]
+    assert len(visible) == 60
+    # The nested shape with full names and periods was ~47 KB for the same school.
+    assert len(json.dumps(visible, ensure_ascii=False)) < 12_000
 
 
 async def test_risk_with_a_longer_minimum(chat_url: str):
     out = await call(chat_url, "riesgo_por_competencia", {"minimo": 3})
 
     assert [r["alumno"] for r in out.result["filas"]] == ["Ana Alvarez Ruiz"]
+
+
+async def test_risk_chart_views_by_grade_and_area(chat_url: str):
+    by_grade = await call(chat_url, "riesgo_por_competencia", {"vista": "grafico_grado"}, show=True)
+    by_area = await call(chat_url, "riesgo_por_competencia", {"vista": "grafico_area"}, show=True)
+
+    assert by_grade.blocks[0]["tipo"] == "barras"
+    assert by_grade.blocks[0]["resumen"][0]["valor"] == 2
+    assert by_grade.blocks[0]["grupos"] == [{"etiqueta": "Quinto de secundaria", "valores": [2]}]
+
+    assert by_area.blocks[0]["tipo"] == "barras"
+    assert by_area.blocks[0]["grupos"] == [{"etiqueta": "Matemática", "valores": [2]}]
 
 
 # --- proyeccion_de_promocion ----------------------------------------------------------------
@@ -518,6 +602,50 @@ async def test_promotion_of_one_grade_states_only_its_rule(chat_url: str):
         "Inglés",
         "Ciencia y Tecnología",
     ]
+
+
+async def test_promotion_situation_filter_and_chart_views(chat_url: str):
+    repeat_only = await call(
+        chat_url, "proyeccion_de_promocion", {"situacion": "permanecer"}, show=True
+    )
+    assert [r["alumno"] for r in repeat_only.result["filas"]] == [
+        "Marta Núñez Ortiz",
+        "Fabiola Flores Gil",
+    ]
+    # Totals still report every situation in scope.
+    assert repeat_only.result["alumnos_por_situacion"] == {
+        "promovería": 2,
+        "iría a recuperación": 8,
+        "en riesgo de permanecer": 2,
+    }
+    assert len(repeat_only.blocks[0]["filas"]) == 2
+
+    chart = await call(chat_url, "proyeccion_de_promocion", {"vista": "grafico_grado"}, show=True)
+    block = chart.blocks[0]
+    assert block["tipo"] == "barras"
+    assert [s["clave"] for s in block["series"]] == ["permanecer", "recuperacion", "promoveria"]
+    by_label = {g["etiqueta"]: g for g in block["grupos"]}
+    assert by_label["Segundo de secundaria"]["subtitulo"] == "cierra ciclo"
+    assert by_label["Quinto de secundaria"]["subtitulo"] == "cierra ciclo"
+    assert "subtitulo" not in by_label["Tercero de secundaria"]
+    assert by_label["Segundo de secundaria"]["valores"] == [1, 2, 1]
+
+
+def test_present_blocks_orders_legacy_blocks_and_projects_large_tables():
+    from chat.tools.blocks import present_blocks, table
+
+    big_table = table(
+        "Alumnos en riesgo",
+        ["Alumno", "Sección", "Competencia", "Racha", "Periodos"],
+        [[f"Alumno {i}", "1ro A", "MAT-C1 · Cantidad", 2, "T-I, T-II"] for i in range(20)],
+        "nota",
+    )
+    legacy = [big_table, {"tipo": "texto", "md": "Resumen ejecutivo."}]
+    projected = present_blocks(legacy, "msg-123")
+    assert [b["tipo"] for b in projected] == ["texto", "enlace_bloque"]
+    assert projected[1]["message_id"] == "msg-123"
+    assert projected[1]["block_index"] == 0
+    assert projected[1]["total_filas"] == 20
 
 
 def area(name: str, *levels: str) -> Area:

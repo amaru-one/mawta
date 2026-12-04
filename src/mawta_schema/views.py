@@ -460,6 +460,58 @@ VIEWS = [
     ),
     PGView(
         schema="chat_api",
+        signature="voice_note_passages",
+        definition=r"""SELECT vn.id AS voice_note_id,
+    te.id AS teacher_id,
+    te.display_name AS teacher,
+    st.id AS student_id,
+    concat_ws(' '::text, COALESCE(st.preferred_name, st.given_name), st.paternal_surname, st.maternal_surname) AS full_name,
+    cl.id AS class_id,
+    ay.year AS academic_year,
+    ay.status AS academic_year_status,
+    t.id AS term_id,
+    t.sequence AS term_sequence,
+    t.name AS term_name,
+    t.short_name AS term_short_name,
+    g.label AS grade,
+    g.long_label AS grade_long,
+    g.ordinal AS grade_ordinal,
+    g.stage,
+    s.id AS section_id,
+    s.label AS section,
+    s.name AS section_name,
+    su.code AS subject_code,
+    su.name AS subject_name,
+    vn.recorded_at,
+    vn.attribution_status,
+    vn.transcript,
+    e.model AS embedding_model,
+    e.embedding
+   FROM voice_notes vn
+     JOIN teachers te ON te.id = vn.teacher_id
+     JOIN students st ON st.id = vn.student_id
+     JOIN classes cl ON cl.id = vn.class_id
+     JOIN sections s ON s.id = cl.section_id
+     JOIN grade_levels g ON g.id = s.grade_level_id
+     JOIN courses co ON co.id = cl.course_id
+     JOIN subjects su ON su.id = co.subject_id
+     JOIN class_sessions cs ON cs.id = vn.session_id
+     JOIN academic_years ay ON ay.id = cs.academic_year_id
+     LEFT JOIN terms t ON t.id = cs.term_id AND t.deleted_at IS NULL
+     LEFT JOIN voice_note_embeddings e ON e.voice_note_id = vn.id AND e.text_hash = md5(vn.transcript_redacted)
+  WHERE vn.deleted_at IS NULL AND vn.transcription_status = 'completed'::text AND vn.transcript IS NOT NULL AND (vn.attribution_status = ANY (ARRAY['ok'::text, 'confirmed'::text, 'reassigned'::text, 'pending'::text])) AND te.deleted_at IS NULL AND st.deleted_at IS NULL AND cl.deleted_at IS NULL AND s.deleted_at IS NULL AND g.deleted_at IS NULL AND co.deleted_at IS NULL AND su.deleted_at IS NULL AND cs.deleted_at IS NULL AND ay.deleted_at IS NULL""",
+    ),
+    PGView(
+        schema="chat_api",
+        signature="voice_note_mentions",
+        definition=r"""SELECT DISTINCT r.voice_note_id,
+    r.matched_student_id AS mentioned_student_id
+   FROM voice_note_redactions r
+     JOIN voice_notes vn ON vn.id = r.voice_note_id
+  WHERE r.superseded_at IS NULL AND r.refers_to = 'classmate'::text AND r.matched_student_id IS NOT NULL AND r.student_id = vn.student_id AND vn.deleted_at IS NULL""",
+    ),
+    PGView(
+        schema="chat_api",
         signature="teacher_activity",
         definition=r"""SELECT te.id AS teacher_id,
     te.display_name AS teacher,

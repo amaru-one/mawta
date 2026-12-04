@@ -8,6 +8,9 @@ from typing import Any, cast, override
 from sqlalchemy import Executable
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from agent.llm.embeddings import Embedder
+from chat.tools.blocks import MAX_INLINE_ROWS
+
 # At most this many rows go to the model; the director's block always carries them all.
 MAX_MODEL_ROWS = 60
 
@@ -58,6 +61,17 @@ Run = Callable[[AsyncConnection, Args], Awaitable[ToolOutcome]]
 
 
 @dataclass(frozen=True)
+class ToolDeps:
+    """What a tool may need besides the database, built once by the chat service from its
+    settings: today only the embeddings model of the voice-note search (None without one)."""
+
+    embedder: Embedder | None = None
+
+
+RunWithDeps = Callable[[AsyncConnection, Args, ToolDeps], Awaitable[ToolOutcome]]
+
+
+@dataclass(frozen=True)
 class Param:
     description: str
     kind: str = "string"  # "string", "integer" or "boolean"
@@ -69,10 +83,11 @@ class Param:
 # it makes the answer clearer.
 SHOW_BLOCK = "mostrar_bloque"
 MOSTRAR_BLOQUE = Param(
-    "true to show the director this result's chart or table below your answer; false (the "
-    "default) to only read the data. Show it when it makes the answer clearer: an overview by "
-    "área or section, a long list or history, or when the director asks to see it. Leave it "
-    "false for intermediate steps and for questions answered with a figure or two.",
+    "true to show the director this result's chart, table, or full-view link below your answer; "
+    "false (the default) to only read the data. Leave it false for intermediate steps, for "
+    "questions answered with a figure or two, and for broad/large student lists (>15 rows) unless "
+    "the director explicitly asked for a chart or the full list. Show small blocks (<=15 items) "
+    "when they make the answer clearer, or when the director explicitly asks.",
     kind="boolean",
 )
 
@@ -95,6 +110,9 @@ class Tool:
     # What it lets the chat look up, in Spanish, for the list in the system prompt. Empty for the
     # tools that look nothing up (fuera_de_alcance, sin_herramienta).
     topic: str = ""
+    # For a tool that needs more than the database (ToolDeps). run_tool uses it when the chat
+    # hands in its deps; `run` stays the same tool without them.
+    run_deps: RunWithDeps | None = None
 
     @property
     def shows_blocks(self) -> bool:
@@ -178,11 +196,22 @@ def students_by_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def rows_for_model(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """The rows the model reads, capped, with how many there were."""
-    out: dict[str, Any] = {"total_filas": len(rows), "filas": rows[:MAX_MODEL_ROWS]}
+    """The rows the model reads, capped, with how many there were and visual block size."""
+    is_large = len(rows) > MAX_INLINE_ROWS
+    out: dict[str, Any] = {
+        "total_filas": len(rows),
+        "tamano_bloque": "grande" if is_large else "pequeno",
+        "filas": rows[:MAX_MODEL_ROWS],
+    }
     if len(rows) > MAX_MODEL_ROWS:
         out["aviso"] = (
-            f"Solo se muestran {MAX_MODEL_ROWS} de {len(rows)} filas al modelo; "
-            "la tabla completa se muestra al director solo si mostrar_bloque=true."
+            f"Solo se muestran {MAX_MODEL_ROWS} de {len(rows)} filas al modelo; como supera el "
+            f"límite inline ({MAX_INLINE_ROWS}), con mostrar_bloque=true el director verá un "
+            "enlace a la vista completa."
+        )
+    elif is_large:
+        out["aviso"] = (
+            f"El listado tiene {len(rows)} filas (supera el límite inline de {MAX_INLINE_ROWS}); "
+            "con mostrar_bloque=true el director verá un enlace a la vista completa."
         )
     return out

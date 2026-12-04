@@ -8,12 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 import applog
 import domain
+from agent.llm.embeddings import build_embedder
 from agent.llm.openai_compat import OpenAICompat
 from agent.llm.providers import client_for
 from agent.runner import Outcome, Runner
 from settings import Settings
 from stt import Client as SttClient
 from web import Api
+from worker.handlers.embed import voice_note_embed
 from worker.handlers.transcribe import AfterTranscript, voice_note_transcribe
 
 # Job is the claimed row handed to a handler.
@@ -78,7 +80,13 @@ def build_runner(api: Api) -> Runner:
 
     cfg = api.settings
     runner = Runner(api.db, api.logger)
-    for agent in (PlanningAgent(), RedactionAgent(), ConclusionsAgent()):
+    # A swept note queues its search vector, but only when the voice-note search has a model.
+    after_sweep = []
+    if cfg.embedding_ready():
+        from repo.embeddings import queue_embedding
+
+        after_sweep.append(queue_embedding)
+    for agent in (PlanningAgent(), RedactionAgent(after_sweep), ConclusionsAgent()):
         runner.bind(agent, agent_model(cfg, agent.name))
     return runner
 
@@ -103,7 +111,19 @@ def default_registry(api: Api, runner: Runner | None = None) -> Registry:
     async def transcribe_job(conn: AsyncConnection, job: Job) -> None:
         await transcribe(conn, job.id, job.payload)
 
+    own_tx: dict[str, OwnTxHandler] = {
+        domain.JOB_KIND_AGENT_GENERATE: agent_generate(runner or build_runner(api))
+    }
+    ref = cfg.embedding_model_ref()
+    if ref is not None and cfg.embedding_ready():
+        embed = voice_note_embed(api.db, build_embedder(ref, cfg.endpoints(), cfg.agent_timeout))
+
+        async def embed_job(job: Job) -> None:
+            await embed(job.payload)
+
+        own_tx[domain.JOB_KIND_VOICE_NOTE_EMBED] = embed_job
+
     return Registry(
         in_tx={domain.JOB_KIND_VOICE_NOTE_TRANSCRIBE: transcribe_job},
-        own_tx={domain.JOB_KIND_AGENT_GENERATE: agent_generate(runner or build_runner(api))},
+        own_tx=own_tx,
     )

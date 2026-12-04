@@ -13,9 +13,11 @@ from typing import Any
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
+from agent.llm.embeddings import Embedder, build_embedder
 from agent.llm.providers import client_for
 from chat.graph import build_graph
 from chat.llm import LLM, OpenAICompatLLM
+from chat.tools import ToolDeps
 from chat.tracing import LangfuseTracer, NoTracer, Tracer, traced_openai_client
 from errors import AppError
 from settings import Settings
@@ -51,6 +53,9 @@ class ChatService:
     # Where each question's trace goes. NoTracer until start() finds LANGFUSE_*; a test
     # hands in its own recorder.
     tracer: Tracer = field(default_factory=NoTracer)
+    # The voice-note search's embeddings model (EMBEDDING_MODEL), or one a test hands in. None:
+    # buscar_en_notas_de_voz searches by words only.
+    embedder: Embedder | None = None
     # Questions being answered now. The app runs on one event loop and nothing awaits between
     # the check and the increment, so a plain counter is enough.
     answering: int = field(default=0, init=False)
@@ -92,6 +97,14 @@ class ChatService:
                 reasoning_effort=cfg.chat_reasoning_effort,
                 quantizations=cfg.chat_quantizations,
             )
+        embedding_ref = cfg.embedding_model_ref()
+        if self.embedder is None and embedding_ref is not None and cfg.embedding_ready():
+            self.embedder = build_embedder(
+                embedding_ref,
+                cfg.endpoints(),
+                cfg.embedding_timeout,
+                cfg.embedding_query_prefix,
+            )
         if self.llm is None or not cfg.langgraph_database_url:
             return
         saver = await stack.enter_async_context(
@@ -101,6 +114,10 @@ class ChatService:
         await saver.setup()
         self.saver = saver
         self.graph = build_graph(self.llm, cfg.chat_max_model_calls, saver)
+
+    def tool_deps(self) -> ToolDeps:
+        """What the tools get besides the database, for each question's graph config."""
+        return ToolDeps(embedder=self.embedder)
 
     def take_slot(self) -> None:
         """Claim one of the chat_max_concurrent answering slots, or refuse with chat_busy. The

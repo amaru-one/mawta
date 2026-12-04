@@ -132,7 +132,7 @@ class Job(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True))
     kind: Mapped[str] = mapped_column(
         Text,
-        comment="Qué handler ejecuta el job. Los tipos vigentes son 'voice_note.transcribe' (transcripción de voz a texto en español para una nota grabada) y 'agent.generate' (una generación de los agentes de Mawta). Texto libre sin CHECK: las filas de tipos retirados fallan como 'unknown job kind' en vez de reescribirse.",
+        comment="Qué handler ejecuta el job. Los tipos vigentes son 'voice_note.transcribe' (transcripción de voz a texto en español para una nota grabada), 'voice_note.embed' (el vector de búsqueda de una nota ya barrida) y 'agent.generate' (una generación de los agentes de Mawta). Texto libre sin CHECK: las filas de tipos retirados fallan como 'unknown job kind' en vez de reescribirse.",
     )
     queue: Mapped[str] = mapped_column(Text, server_default=text("'default'::text"))
     priority: Mapped[int] = mapped_column(

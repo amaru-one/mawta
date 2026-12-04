@@ -49,8 +49,9 @@ All routes are under `/api/v1/chat`.
 | `POST /threads` | A new empty chat (201) |
 | `PATCH /threads/{id}` | Renames a chat: `{"title": "..."}`, at most 200 characters |
 | `DELETE /threads/{id}` | Deletes a chat and its checkpoints (204) |
-| `GET /threads/{id}/messages` | The messages, as protocol v1 blocks (Mawta answers include saved `feedback`) |
-| `POST /threads/{id}/messages` | Asks a question: `{"texto": "..."}`. The answer streams as SSE. It is built and saved by its own task: if the connection drops mid-stream, the answer is still completed and saved, and `GET …/messages` shows it |
+| `GET /threads/{id}/messages` | The messages, as protocol v1 blocks in text-first order (oversized blocks projected as `enlace_bloque`; Mawta answers include saved `feedback`) |
+| `GET /threads/{id}/messages/{messageId}/blocks/{blockIndex}` | Full stored data block for an `enlace_bloque` dedicated view |
+| `POST /threads/{id}/messages` | Asks a question: `{"texto": "..."}`. The answer streams as SSE (`texto` first, then data blocks or `enlace_bloque`). It is built and saved by its own task: if the connection drops mid-stream, the answer is still completed and saved, and `GET …/messages` shows it |
 | `PUT /messages/{id}/feedback` | Saves or updates director feedback on a Mawta answer: `{"rating": 1 \| -1, "reason"?: "...", "comment"?: "..."}` (also sent to Langfuse as `director_feedback` when traced) |
 | `DELETE /messages/{id}/feedback` | Removes saved feedback on a Mawta answer (204) |
 
@@ -59,8 +60,10 @@ Someone else's chat answers 404, never 403.
 **Protocol v1** (`protocol.py`). Every event carries `"version": 1` and a `tipo`:
 - `estado`: what the chat is doing, for example "Consultando los datos del colegio…";
 - `texto`: a piece of the answer, in `delta`;
-- `tabla`, `barras_apiladas`, `barras_variacion`, `matriz` and `lineas`: blocks from a tool, sent only when the model asked to
-  show them (`mostrar_bloque`);
+- `tabla`, `barras`, `barras_apiladas`, `barras_variacion`, `matriz`, `lineas` and `enlace_bloque`:
+  blocks from a tool, sent below `texto` only when the model asked to show them (`mostrar_bloque`);
+  blocks above the inline visual limit (>15 rows or >15 bar groups) are projected to
+  `enlace_bloque` so the director can open them in a dedicated full-screen view;
 - `error`;
 - `fin`: the last event, with the saved message's `message_id` and optional deterministic `sugerencias` follow-up prompt chips.
 
@@ -113,7 +116,8 @@ ranked.
 | `estado_de_conclusiones` | Coverage of mandatory descriptive conclusions (final vs draft vs pending) per área or section, or one student's conclusions | `tabla` |
 | `asistencia` | Attendance rate, absences, tardies and justified/excused records per section, área or student in a period or date range | `tabla` |
 | `experiencias_y_criterios` | Learning experiences and their evaluation criteria (descriptions, accepted vs pending, proposed by Mawta vs teacher) per teacher, section, área or period | `tabla` |
-| `notas_de_voz_docentes` | Which teachers record voice notes and which have zero, volume and duration in a period or last N days, plus full transcripts and student names on demand | `tabla` |
+| `notas_de_voz_docentes` | Which teachers record voice notes and which have zero, volume and duration in a period or last N days, plus, for a teacher or a student, every note with its period and full transcript (never one the name sweep discarded as another student's) | `tabla` |
+| `buscar_en_notas_de_voz` | The voice notes closest to a topic, by meaning and by words (see below), with their period, teacher, student, área and original transcript, grouped by period; or the notes of other students that mention one (`menciona`). The closest notes, not all of them: never for counting | `tabla` |
 | `participacion_docentes` | Objective operational Mawta participation per active teacher (experiences, criteria, assessments, scores, voice notes, sessions, conclusions, assistant use and last activity) | `tabla` |
 | `estado_cierre_periodo` | Term-close and SIAGIE readiness checklist before `grades_due_on`: blockers per teacher, section or área (classes without levels, pending/draft mandatory conclusions, ungraded evidences, unmarked sessions, pending voice notes) | `tabla` |
 | `ficha_integral_alumno` | Complete Student 360° brief in one call: profile, `inclusion_support`, UGEL exemptions, cross-period levels, live formative scores, attendance & consecutive absence streak, conclusions and unfiltered voice notes | `tabla` |
@@ -123,6 +127,42 @@ ranked.
 | `sin_herramienta` | Nothing: the model calls it when the answer needs data the chat does not expose yet (payments, discipline incidents, averages of marks) and no combination of the other tools answers it, with the topic as `tema` | — |
 
 The block column is what each tool shows with `mostrar_bloque=true`.
+
+## The voice-note search
+
+`buscar_en_notas_de_voz` is retrieval for the chat's answer (RAG through a tool): the model calls
+it, reads the notes it returns and writes the synthesis, citing teacher, área and date.
+
+- **Indexing.** When the name sweep (`agent/redaction`) leaves a note with its
+  `transcript_redacted`, it queues a `voice_note.embed` job (priority 4). The worker
+  (`worker/handlers/embed.py`, OwnTx: no transaction open during the model call) embeds the
+  redacted text with `EMBEDDING_MODEL` and stores it in `voice_note_embeddings` with the md5 of
+  that text. The vector is computed from the redacted text so it carries what the note is about,
+  not names; who the note is about is `student_id`. `uv run embed-notes [--all]` embeds the notes
+  recorded before the search existed, or all of them after a change of model.
+- **What the chat may search.** `chat_api.voice_note_passages`: live notes (not deleted),
+  transcribed, and not discarded by the sweep. A note's vector is joined only while its hash
+  matches `md5(transcript_redacted)`, so a note swept again or moved to another student is never
+  searched with an old vector. A note still waiting for its sweep has no vector and is found by
+  its words only, marked `pendiente_barrido`.
+- **The search.** The filters first (student, `menciona`, grade/section, área, teacher,
+  periods), then the 50 closest notes by cosine distance to the question's vector and the 50
+  best by Spanish full-text over the original transcript (OR of the question's lexemes), fused
+  with Reciprocal Rank Fusion. Without `EMBEDDING_MODEL`, or when the model does not answer, the
+  search uses words only and says so in `avisos`.
+- **What the director reads.** The original transcript, names included. The redacted text only
+  ever becomes a vector.
+- **The question.** Before the question is embedded, every word of it that is part of an active
+  student's name becomes `[ESTUDIANTE]` (`redact_names`), so no student's name reaches the
+  embeddings provider and the question is compared with name-free vectors. The search by words
+  uses the question as written. A surname that is also a common word ("Paz") is replaced too.
+- **`menciona`.** The classmates the sweep recognised in each note
+  (`chat_api.voice_note_mentions`, from the current `voice_note_redactions` rows). Only
+  classmates of the same section: that is what the sweep knows.
+- **Deleted notes.** A teacher's discard soft-deletes the note and deletes its vector; the view
+  hides it anyway. The prompt tells the model to call the tool again for every question about
+  voice notes rather than answer from an earlier result, so a note deleted mid-conversation does
+  not come back from the thread's checkpoints. Langfuse traces keep what the tools returned.
 
 Without a period, a tool uses the last one with levels. Teachers assert levels when a period
 closes, so the current period usually has none yet.
@@ -171,6 +211,9 @@ partial answers, and draft `Case(...)` snippets for `src/chat/eval/bank.py`.
 | `CHAT_MAX_MODEL_CALLS` | Default 8, so an answer can chain several tool rounds. Each tool round is one more call |
 | `CHAT_MAX_QUESTIONS_PER_DAY` | Default 0 (no limit): questions per director and school day |
 | `CHAT_MAX_TOKENS` | Default 16000 |
+| `EMBEDDING_MODEL` | `provider:model` of an OpenAI-compatible embeddings model for `buscar_en_notas_de_voz` (for example `local:<model>` on castle's llama-swap). Empty: notes are not embedded and the search uses words only |
+| `EMBEDDING_QUERY_PREFIX` | Text put before the director's question only (instruction-tuned embedding models such as Qwen3-Embedding want one). Default empty |
+| `EMBEDDING_TIMEOUT` | Default `5s`: the question is embedded inside the chat's transaction |
 | `OPENROUTER_API_KEY`, `LOCAL_LLM_URL`, `LOCAL_LLM_API_KEY` | Shared with the agents |
 | `LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Traces. All three, or nothing is sent |
 
@@ -193,8 +236,8 @@ names included; the team approved that.
 
 ## Evaluation
 
-`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 63
-cases: covering all 19 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications, and
+`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 67
+cases: covering all 20 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications, and
 the copilot's comparisons, suggestions and drafts)
 through the chat graph, in-process and with the real model, three times per case. It creates a
 throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` from the
@@ -231,5 +274,9 @@ terms of achievement levels. A scripted fake replaces the model, so no test call
 - `test_boundaries.py`: every limit in the table above.
 - `test_eval_checks.py`, `test_eval_bank.py`, `test_eval_pipeline.py`: each check on its own, the
   bank's shape, and the runner end to end with the scripted model.
+- `test_voice_note_search.py`: the hybrid search, its filters, the notes that never come back
+  (deleted, discarded, a stale vector), the fallback to words, and `notas_de_voz_docentes` per
+  student with its periods. `tests/test_voice_note_embeddings.py` covers the worker job, the
+  sweep's hook, the discard, the backfill and the settings.
 - `test_tracing.py`: nothing is sent without `LANGFUSE_*`; with Langfuse (an in-memory exporter,
   no network), the trace carries the prompt, the tools, the answer and the totals.

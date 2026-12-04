@@ -24,8 +24,10 @@ from mawta_schema import api_views as v
 RULE = (
     "Se consideran docentes activos y sus notas de voz registradas en el alcance indicado "
     "(año activo, periodo o últimos N días). Los docentes se listan en orden alfabético, nunca "
-    "por ranking. Cuando se solicitan transcripciones o un alumno específico, se devuelven los "
-    "registros completos sin filtros."
+    "por ranking. Cuando se solicitan transcripciones o un alumno específico, se devuelven todas "
+    "las notas con su transcripción completa y su periodo, en orden cronológico, salvo las que el "
+    "barrido de nombres descartó por ser de otro alumno o ilegibles. Las marcadas "
+    "pendiente_barrido aún no tienen confirmado a qué alumno pertenecen."
 )
 
 
@@ -73,6 +75,10 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         conds.append(VN.teacher_id == teacher["teacher_id"])
     if student is not None:
         conds.append(VN.student_id == student["student_id"])
+    if detail_mode:
+        # A note the name sweep discarded is about another student (or unreadable): never
+        # attribute it to the one it was recorded on.
+        conds.append(VN.attribution_status != "discarded")
 
     notes = await fetch_rows(
         conn,
@@ -84,6 +90,9 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             VN.full_name,
             VN.section_name,
             VN.subject_name,
+            VN.term_sequence,
+            VN.term_name,
+            VN.term_short_name,
             VN.recorded_at,
             VN.duration_ms,
             VN.transcription_status,
@@ -121,8 +130,10 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
                     "sin_datos": f"No hay notas de voz registradas para {alcance} en {period_label}.",
                 }
             )
+        notes = sorted(notes, key=lambda n: (n["term_sequence"] or 0, n["recorded_at"]))
         detail_rows = [
             {
+                "periodo": n["term_short_name"] or n["term_name"] or "sin periodo",
                 "fecha": _fmt_dt(n["recorded_at"]),
                 "docente": n["teacher"],
                 "alumno": n["full_name"],
@@ -131,10 +142,14 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
                 "duracion_seg": round(int(n["duration_ms"] or 0) / 1000.0, 1),
                 "estado_transcripcion": n["transcription_status"],
                 "estado_atribucion": n["attribution_status"],
+                "pendiente_barrido": n["attribution_status"] == "pending",
                 "transcripcion": n["transcript"],
             }
             for n in notes
         ]
+        by_period: dict[str, int] = {}
+        for r in detail_rows:
+            by_period[r["periodo"]] = by_period.get(r["periodo"], 0) + 1
         result: dict[str, Any] = {
             "periodo": period_label,
             "alcance": alcance,
@@ -143,14 +158,25 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             "totales": {
                 "total_notas": len(notes),
                 "duracion_total_min": total_duration_min,
+                "notas_por_periodo": by_period,
             },
             **rows_for_model(detail_rows),
         }
         table = blocks.table(
             f"Notas de voz — {alcance}",
-            ["Fecha", "Docente", "Alumno", "Sección", "Área", "Duración (s)", "Transcripción"],
+            [
+                "Periodo",
+                "Fecha",
+                "Docente",
+                "Alumno",
+                "Sección",
+                "Área",
+                "Duración (s)",
+                "Transcripción",
+            ],
             [
                 [
+                    r["periodo"],
                     r["fecha"] or "—",
                     r["docente"],
                     r["alumno"],
@@ -283,6 +309,7 @@ TOOL = Tool(
         ),
         "periodo": Param(
             'Period, only when the director named one ("actual", "último cerrado" or its name). '
+            "For several periods (T-I y T-II) leave it empty: every note carries its period. "
             "Empty = active year (or last N days if dias is set)."
         ),
         "dias": Param(

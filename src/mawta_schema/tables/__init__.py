@@ -25,7 +25,12 @@ from mawta_schema.tables.curriculum import (
     Subject,
 )
 from mawta_schema.tables.enrollment import Section, SectionMembership, Student
-from mawta_schema.tables.evidence import Notification, VoiceNote, VoiceNoteRedaction
+from mawta_schema.tables.evidence import (
+    Notification,
+    VoiceNote,
+    VoiceNoteEmbedding,
+    VoiceNoteRedaction,
+)
 from mawta_schema.tables.planning import (
     ExperienceCompetency,
     LearningExperience,
@@ -94,6 +99,7 @@ __all__ = [
     "User",
     "UserSession",
     "VoiceNote",
+    "VoiceNoteEmbedding",
     "VoiceNoteRedaction",
     "YearFinalSituation",
 ]

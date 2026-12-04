@@ -216,7 +216,9 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                             # Each parallel call opens its own read-only transaction as mawta_chat:
                             # whatever the model asks for can only read chat_api.
                             async with db.chat_tx(ctx) as conn:
-                                outcome = await run_tool(name, tool_in, conn)
+                                outcome = await run_tool(
+                                    name, tool_in, conn, configurable.get("deps")
+                                )
                         except Exception:
                             log.exception("tool %s failed", name)
                             outcome = ToolOutcome(

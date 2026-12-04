@@ -37,8 +37,9 @@ from chat.tools import (
     teacher_voice_notes,
     term_close,
     trends,
+    voice_note_search,
 )
-from chat.tools.base import SHOW_BLOCK, Tool, ToolOutcome
+from chat.tools.base import SHOW_BLOCK, Tool, ToolDeps, ToolOutcome
 
 __all__ = [
     "DATA_TOOLS",
@@ -46,6 +47,7 @@ __all__ = [
     "TOOLS",
     "TOOL_STATUS",
     "TOPICS",
+    "ToolDeps",
     "ToolOutcome",
     "block_requested",
     "run_tool",
@@ -68,6 +70,7 @@ REGISTRY: dict[str, Tool] = {
         attendance.TOOL,
         experiences_criteria.TOOL,
         teacher_voice_notes.TOOL,
+        voice_note_search.TOOL,
         teacher_activity.TOOL,
         term_close.TOOL,
         student_360.TOOL,
@@ -95,7 +98,9 @@ def block_requested(tool_input: Any) -> bool:
     return value is True or (isinstance(value, str) and value.strip().lower() == "true")
 
 
-async def run_tool(name: str, tool_input: Any, conn: AsyncConnection) -> ToolOutcome:
+async def run_tool(
+    name: str, tool_input: Any, conn: AsyncConnection, deps: ToolDeps | None = None
+) -> ToolOutcome:
     tool = REGISTRY.get(name)
     if tool is None:
         return ToolOutcome(result={"error": f"unknown tool {name!r}"}, is_error=True)
@@ -103,7 +108,10 @@ async def run_tool(name: str, tool_input: Any, conn: AsyncConnection) -> ToolOut
         args = tool.check(tool_input)
     except ValueError as exc:
         return ToolOutcome(result={"error": str(exc)}, is_error=True)
-    outcome = await tool.run(conn, args)
+    if tool.run_deps is not None and deps is not None:
+        outcome = await tool.run_deps(conn, args, deps)
+    else:
+        outcome = await tool.run(conn, args)
     answered = not outcome.is_error and not (
         {"sin_datos", "necesita_aclaracion"} & outcome.result.keys()
     )

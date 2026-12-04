@@ -30,6 +30,11 @@ AREAS_WITH_A = 3  # 2.° and 5.°: áreas with half or more in A or AD needed to
 
 PROMOTED, RECOVERY, REPEAT = "promovería", "iría a recuperación", "en riesgo de permanecer"
 SITUATIONS = (PROMOTED, RECOVERY, REPEAT)
+SITUATION_FILTER_MAP = {
+    "permanecer": REPEAT,
+    "recuperacion": RECOVERY,
+}
+VIEWS = ("detalle", "grafico_grado", "grafico_seccion")
 
 RULE = (
     "Proyección con los niveles de {term}, como si el año cerrara ahí (cuadro 5.1.3.A, RVM "
@@ -121,12 +126,75 @@ def rule_for(stage: str | None, position: int | None) -> str | None:
     return None
 
 
+def _promotion_chart(
+    ordered: list[dict[str, Any]],
+    projections: dict[Any, Projection],
+    counts: dict[str, int],
+    last: dict[str, Any],
+    scope: resolve.Scope,
+    by_section: bool,
+) -> dict[str, Any]:
+    """Proportional segmented horizontal bars for promotion situations by grade or section."""
+    buckets: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for s in ordered:
+        p = projections[s["student_id"]]
+        if by_section:
+            key: tuple[Any, ...] = (s["grade_ordinal"], s["section"], s["section_name"])
+            label = s["section_name"]
+        else:
+            key = (s["grade_ordinal"], s["grade_long"])
+            label = s["grade_long"]
+        bucket = buckets.setdefault(
+            key,
+            {
+                "etiqueta": label,
+                "end": s["rule"] == "end",
+                REPEAT: 0,
+                RECOVERY: 0,
+                PROMOTED: 0,
+            },
+        )
+        bucket[p.situation] += 1
+
+    groups = [
+        {
+            "etiqueta": b["etiqueta"],
+            **({"subtitulo": "cierra ciclo"} if b["end"] else {}),
+            "valores": [b[REPEAT], b[RECOVERY], b[PROMOTED]],
+        }
+        for _, b in sorted(buckets.items())
+    ]
+    series = [
+        {"clave": "permanecer", "etiqueta": "En riesgo de permanecer", "tono": "danger"},
+        {"clave": "recuperacion", "etiqueta": "Iría a recuperación", "tono": "warning"},
+        {"clave": "promoveria", "etiqueta": "Promovería", "tono": "ok"},
+    ]
+    summary = [
+        {"etiqueta": "En riesgo de permanecer", "valor": counts[REPEAT], "tono": "danger"},
+        {"etiqueta": "Iría a recuperación", "valor": counts[RECOVERY], "tono": "warning"},
+        {"etiqueta": "Promoverían", "valor": counts[PROMOTED], "tono": "ok"},
+    ]
+    unit = "por sección" if by_section else "por grado"
+    return blocks.bars(
+        f"Proyección de promoción ({unit}) — {resolve.label(last)}",
+        series,
+        groups,
+        f"Proyección con los niveles de {last['name']} (no es la situación oficial; se decide al "
+        f"cerrar el año) · {scope.describe()}. 2.° y 5.° cierran ciclo (regla más exigente).",
+        summary=summary,
+    )
+
+
 async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     try:
         last = resolve.resolve_term(await resolve.terms(conn), None)
         scope = await resolve.resolve_scope(conn, args.get("grado"), args.get("seccion"))
     except Clarify as c:
         return c.outcome()
+    view = str(args.get("vista") or "detalle")
+    situation_arg = args.get("situacion")
+    wanted_situation = SITUATION_FILTER_MAP.get(str(situation_arg)) if situation_arg else None
+
     L = v.levels.c
     group = (
         L.student_id, L.full_name, L.paternal_surname, L.maternal_surname, L.grade, L.grade_long,
@@ -168,14 +236,21 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     )
     counts: dict[str, int] = dict.fromkeys(SITUATIONS, 0)
     per_section: dict[str, dict[str, int]] = {}
+    per_grade: dict[str, dict[str, int]] = {}
+    projections: dict[Any, Projection] = {}
     flagged: list[dict[str, Any]] = []
     for s in ordered:
         project = project_mid_cycle if s["rule"] == "mid" else project_end_of_cycle
         p = project(s["areas"])
+        projections[s["student_id"]] = p
         counts[p.situation] += 1
         section = per_section.setdefault(s["section_name"], dict.fromkeys(SITUATIONS, 0))
         section[p.situation] += 1
-        if p.situation != PROMOTED:
+        grade = per_grade.setdefault(s["grade_long"], dict.fromkeys(SITUATIONS, 0))
+        grade[p.situation] += 1
+        if p.situation != PROMOTED and (
+            wanted_situation is None or p.situation == wanted_situation
+        ):
             flagged.append({"alumno": s["full_name"], "seccion": s["section_name"],
                             "situacion_proyectada": p.situation, "motivo": p.reason,
                             **p.detail})  # fmt: skip
@@ -190,9 +265,12 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         ),
         "es_proyeccion": True,
         "alumnos_por_situacion": counts,
+        **({"alumnos_por_situacion_y_grado": per_grade} if len(per_grade) > 1 else {}),
         **({"alumnos_por_situacion_y_seccion": per_section} if len(per_section) > 1 else {}),
         **rows_for_model(flagged),
     }
+    if wanted_situation:
+        result["filtro_situacion"] = wanted_situation
     if no_rule:
         result["grados_sin_proyeccion"] = sorted(no_rule)
         result["aviso"] = (
@@ -200,15 +278,22 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             + ", ".join(sorted(no_rule))
             + ": solo se conoce la regla de secundaria."
         )
-    table = blocks.table(
-        f"Proyección de promoción con los niveles de {resolve.label(last)}",
-        ["Alumno", "Sección", "Situación proyectada", "Motivo"],
-        [[f["alumno"], f["seccion"], f["situacion_proyectada"], f["motivo"]] for f in flagged],
-        f"Proyección, no la situación oficial (se decide al cerrar el año) · {scope.describe()}. "
-        f"Promoverían {counts[PROMOTED]}; irían a recuperación {counts[RECOVERY]}; "
-        f"en riesgo de permanecer {counts[REPEAT]}.",
-    )
-    return ToolOutcome(result=result, blocks=shown(args, table if flagged else None))
+
+    block: dict[str, Any] | None = None
+    if ordered and view in ("grafico_grado", "grafico_seccion"):
+        by_sec = view == "grafico_seccion" or (len(per_grade) == 1 and len(per_section) > 1)
+        block = _promotion_chart(ordered, projections, counts, last, scope, by_section=by_sec)
+    elif flagged:
+        title_suffix = f" ({wanted_situation})" if wanted_situation else ""
+        block = blocks.table(
+            f"Proyección de promoción con los niveles de {resolve.label(last)}{title_suffix}",
+            ["Alumno", "Sección", "Situación proyectada", "Motivo"],
+            [[f["alumno"], f["seccion"], f["situacion_proyectada"], f["motivo"]] for f in flagged],
+            f"Proyección, no la situación oficial (se decide al cerrar el año) · "
+            f"{scope.describe()}. Promoverían {counts[PROMOTED]}; irían a recuperación "
+            f"{counts[RECOVERY]}; en riesgo de permanecer {counts[REPEAT]}.",
+        )
+    return ToolOutcome(result=result, blocks=shown(args, block))
 
 
 TOOL = Tool(
@@ -223,12 +308,24 @@ TOOL = Tool(
         'half or more of the competencies of 4 or more áreas. Otherwise "iría a recuperación". '
         "Each listed student comes with the reason. It is a projection, not the official result. "
         "Use it for who could repeat the grade or go to recovery, or how many students each "
-        "situation has per section."
+        "situation has per grade/section. Supports filtering by situacion (permanecer / "
+        "recuperacion) and on-demand summary charts via vista (grafico_grado / grafico_seccion)."
     ),
     status="Proyectando la promoción…",
     params={
         "grado": Param(resolve.GRADO_HINT),
         "seccion": Param(resolve.SECCION_HINT),
+        "situacion": Param(
+            "Filter the listed students to only 'permanecer' (en riesgo de permanecer) or "
+            "'recuperacion' (iría a recuperación). Empty = both.",
+            enum=tuple(SITUATION_FILTER_MAP),
+        ),
+        "vista": Param(
+            "Block view when mostrar_bloque=true: 'detalle' (student list, default), "
+            "'grafico_grado' (stacked bar chart by grade), or 'grafico_seccion' (stacked bar "
+            "chart by section). Use a chart view only when the director asks for a chart.",
+            enum=VIEWS,
+        ),
         "mostrar_bloque": MOSTRAR_BLOQUE,
     },
     run=run,
