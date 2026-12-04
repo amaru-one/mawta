@@ -9,6 +9,7 @@ from chat.status import question_status
 from chat.tools.scope import OUT_OF_SCOPE
 from tests.chat.conftest import ANA, FakeLLM, Session, text_turn, tool_turn
 from tests.chat.test_ask import ask
+from tests.chat.test_compaction import empty_turn
 from tests.conftest import Admin
 
 
@@ -220,3 +221,18 @@ def test_the_status_of_follow_ups_and_chained_tools(calls, earlier, failed, expe
 )
 def test_the_status_follows_the_tools_that_ran(calls, failed, expected):
     assert question_status(calls, failed=failed) == expected
+
+
+async def test_an_empty_model_response_is_parcial(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM, admin: Admin
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    # Like thread 1b82: an earlier answer backed by data would make a tool-less answer respondida.
+    fake_llm.script(tool_turn(), text_turn("Tres secciones."), empty_turn())
+
+    await ask(client, me, thread["id"], "¿Cuántas secciones hay?")
+    await ask(client, me, thread["id"], "¿Quiénes podrían repetir en quinto?")
+
+    row = await bank_row(admin, thread["id"], "¿Quiénes podrían repetir en quinto?")
+    assert row == {"status": "parcial", "tool_name": None}

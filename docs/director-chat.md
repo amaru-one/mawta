@@ -84,9 +84,13 @@ One answer can chain several tools: for example `comparar_periodos` silently, th
 `alumnos_con_c` with its table for the área that went down. Multiple independent tool calls in
 the same turn run concurrently (bounded by `MAX_PARALLEL_TOOLS = 4`), each inside its own
 read-only `Database.chat_tx` transaction, while emitting SSE blocks, `tool_call` events, and
-`role="tool"` messages in deterministic call order. Before each model call, older `role="tool"`
-payloads beyond the last 4 director turns are deterministically compacted (`src/chat/compaction.py`)
-to retain totals, period, and scope without altering `chat.messages` or `tool_call_id` pairings. A
+`role="tool"` messages in deterministic call order. Before each model call, the history is first
+sanitized: empty assistant answers are dropped, and of several director messages in a row (the
+questions of failed turns, which LangGraph saves before the model runs) only the last is kept.
+Then older `role="tool"` payloads beyond the last 4 director turns are deterministically compacted
+(`src/chat/compaction.py`) to retain totals, period, and scope without altering `chat.messages` or `tool_call_id` pairings.
+An empty model response (no text and no tool calls) is not an answer: it ends as the error
+`respuesta_vacia`, is saved as an error block, and is marked `parcial` in the question bank. A
 follow-up the thread's earlier results already answer is answered from them, without calling a tool
 again.
 

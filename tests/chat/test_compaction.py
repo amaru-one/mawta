@@ -11,9 +11,12 @@ from chat.compaction import (
     KEEP_RECENT_TURNS,
     compact_messages,
     compact_tool_content,
+    sanitize_messages,
 )
 from chat.eval.bank import Case
 from chat.eval.checks import Answer, ToolCall, run_checks
+from chat.graph import EMPTY_ANSWER
+from chat.llm import ModelTurn
 from tests.chat.conftest import ANA, FakeLLM, Session, text_turn, tool_turn
 from tests.chat.test_ask import ask
 
@@ -199,3 +202,132 @@ async def test_graph_compacts_older_turns_without_altering_saved_chat_messages(
     first_answer = next(m for m in messages if m["author"] == "mawta")
     table = next(b for b in first_answer["blocks"] if b["tipo"] == "tabla")
     assert len(table["filas"]) == 3
+
+
+# --- sanitize_messages: what failed turns leave behind ----------------------------------------
+
+ROWS = {
+    "periodo": "Trimestre II",
+    "total_filas": 1,
+    "filas": [{"alumno": "Ana", "cantidad_de_C": 3}],
+}
+
+
+def _user(text: str) -> dict[str, Any]:
+    return {"role": "user", "content": text}
+
+
+def empty_turn() -> ModelTurn:
+    """What an empty model stream gives: no text, no tool calls, no finish reason."""
+    return ModelTurn(
+        message={"role": "assistant", "content": None},
+        stop_reason=None,
+        model="fake-model",
+        input_tokens=0,
+        output_tokens=0,
+    )
+
+
+def test_sanitize_hides_empty_answers_and_unanswered_questions():
+    # The shape thread 1b82 was left in: an empty answer, then failed turns (each saves its
+    # question before the model runs), then "hola".
+    answered = [*_turn(1, ROWS), *_turn(2, ROWS)]
+    history = [
+        *answered,
+        _user("¿Quiénes podrían repetir?"),
+        {"role": "assistant", "content": None},
+        *[_user("¿Quiénes podrían repetir?")] * 4,
+        _user("hola"),
+    ]
+
+    assert sanitize_messages(history) == [*answered, _user("hola")]
+
+
+def test_sanitize_keeps_tool_calls_and_their_results():
+    history = [
+        _user("Pregunta 1"),
+        {"role": "assistant", "content": "", "tool_calls": _turn(1, ROWS)[1]["tool_calls"]},
+        _turn(1, ROWS)[2],
+        _user("Pregunta 2"),  # the answer after the tool round failed: still a valid history
+    ]
+    assert sanitize_messages(history) == history
+    # A whitespace-only answer is as empty as None.
+    assert sanitize_messages([_user("a"), {"role": "assistant", "content": " \n"}]) == [_user("a")]
+    assert sanitize_messages(_turn(1, ROWS)) == _turn(1, ROWS)
+
+
+def test_unanswered_questions_no_longer_push_the_last_real_turn_into_compaction():
+    history = [
+        *_turn(1, ROWS),
+        *_turn(2, ROWS),
+        *_turn(3, ROWS),
+        *[_user("¿Quiénes podrían repetir?")] * 4,
+        _user("hola"),
+    ]
+
+    def last_tool(messages: list[dict[str, Any]]) -> dict[str, Any]:
+        return json.loads(next(m for m in reversed(messages) if m["role"] == "tool")["content"])
+
+    # Counted as turns, the unanswered questions compact turn 3's rows...
+    assert "filas" not in last_tool(compact_messages(history))
+    # ...sanitized first, turn 3 is a recent turn and keeps them.
+    assert last_tool(compact_messages(sanitize_messages(history)))["filas"] == ROWS["filas"]
+
+
+async def test_an_empty_model_response_is_an_error_and_not_part_of_the_history(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(empty_turn(), text_turn("Una sección."))
+
+    events = await ask(client, me, thread["id"], "¿Cuántas secciones hay?")
+    await ask(client, me, thread["id"], "¿Cuántas secciones hay?")
+
+    assert [e["tipo"] for e in events][-2:] == ["error", "fin"]
+    assert next(e for e in events if e["tipo"] == "error")["codigo"] == "respuesta_vacia"
+    messages = (await client.get(f"/threads/{thread['id']}/messages", headers=me)).json()
+    assert messages[1]["blocks"] == [
+        {"tipo": "error", "codigo": "respuesta_vacia", "mensaje": EMPTY_ANSWER}
+    ]
+    # The retry reaches the model alone: no empty answer, no unanswered copy of the question.
+    assert fake_llm.calls[-1] == [_user("¿Cuántas secciones hay?")]
+
+
+async def test_an_empty_response_after_a_tool_round_keeps_the_tool_pairing(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(tool_turn(), empty_turn(), text_turn("Tres secciones."))
+
+    events = await ask(client, me, thread["id"], "¿Cuántas secciones hay?")
+    await ask(client, me, thread["id"], "¿Y cuántas son de primaria?")
+
+    assert [e["tipo"] for e in events][-2:] == ["error", "fin"]
+    sent = fake_llm.calls[-1]
+    assert [m["role"] for m in sent] == ["user", "assistant", "tool", "user"]
+    assert sent[2]["tool_call_id"] == sent[1]["tool_calls"][0]["id"]
+
+
+async def test_questions_of_failed_turns_are_hidden_from_the_model(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        tool_turn(),
+        text_turn("Una sección."),
+        RuntimeError("upstream 404"),
+        RuntimeError("upstream 404"),
+        text_turn("¡Hola!"),
+    )
+
+    await ask(client, me, thread["id"], "¿Cuántas secciones hay?")
+    await ask(client, me, thread["id"], "¿Quiénes podrían repetir?")
+    await ask(client, me, thread["id"], "¿Quiénes podrían repetir?")
+    await ask(client, me, thread["id"], "hola")
+
+    sent = fake_llm.calls[-1]
+    assert [m["role"] for m in sent] == ["user", "assistant", "tool", "assistant", "user"]
+    assert sent[-1] == _user("hola")

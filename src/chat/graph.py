@@ -27,7 +27,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.graph import START, StateGraph
 
-from chat.compaction import compact_messages
+from chat.compaction import compact_messages, is_empty_answer, sanitize_messages
 from chat.llm import LLM
 from chat.scope_text import ScopeTextGuard
 from chat.tools import TOOL_STATUS, TOOLS, ToolOutcome, block_requested, run_tool
@@ -41,6 +41,9 @@ log = logging.getLogger(__name__)
 MAX_PARALLEL_TOOLS = 4
 
 CUT_OFF = "La respuesta quedó incompleta. Intenta preguntarlo de forma más breve o por partes."
+
+# Same words as respuesta_fallida (chat/routes.py): to the director both are a failed answer.
+EMPTY_ANSWER = "No pudimos responder ahora. Inténtalo de nuevo en unos segundos."
 
 LIMIT_REACHED = (
     "No pude terminar de responder: la pregunta necesitó más consultas de las que "
@@ -94,9 +97,9 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
         # A model that writes «fuera_de_alcance» instead of calling it is answered as if it had
         # called it: the director never reads the tool's name (chat/scope_text.py).
         guard = ScopeTextGuard(lambda text: writer({"kind": "text", "delta": text}))
-        turn = await llm.respond(
-            configurable["system"], compact_messages(state["messages"]), TOOLS, guard.feed
-        )
+        # Sanitize first, so the compaction counts only real turns.
+        history = compact_messages(sanitize_messages(state["messages"]))
+        turn = await llm.respond(configurable["system"], history, TOOLS, guard.feed)
         turn = guard.finish(turn)
         _trace(configurable).model_turn(turn)
         writer(
@@ -107,6 +110,11 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                 "output_tokens": turn.output_tokens,
             }
         )
+        if is_empty_answer(turn.message):
+            # An empty stream is a failure, not an answer: the director gets the error and
+            # «Reintentar», the bank marks it parcial, and the history keeps no empty message.
+            writer({"kind": "error", "codigo": "respuesta_vacia", "mensaje": EMPTY_ANSWER})
+            return {"model_calls": state["model_calls"] + 1, "stop_reason": "vacia"}
         if turn.stop_reason == "content_filter":
             writer(
                 {

@@ -1,9 +1,16 @@
-"""Deterministic context compaction applied right before calling the LLM.
+"""Deterministic views of the history applied right before calling the LLM.
 
-Long director conversations accumulate full JSON tool payloads (up to 60 rows per call, full
-voice-note transcripts, teacher-class rosters). Compacting older `role="tool"` messages keeps
-token usage and latency bounded without mutating `chat.messages` or LangGraph checkpoints, and
-without breaking OpenAI's assistant(tool_calls) <-> tool(tool_call_id) pairing.
+Neither function mutates `chat.messages` or LangGraph checkpoints; both keep OpenAI's
+assistant(tool_calls) <-> tool(tool_call_id) pairing.
+
+`sanitize_messages` hides what failed turns leave behind. LangGraph saves the director's message
+before the model runs, so a model call that raises leaves an unanswered `user` message, and an
+empty model response used to leave an assistant message with no content. The model would read
+them as pending questions, and the compaction would count them as turns.
+
+`compact_messages` keeps token usage and latency bounded. Long director conversations accumulate
+full JSON tool payloads (up to 60 rows per call, full voice-note transcripts, teacher-class
+rosters); older `role="tool"` messages are compacted.
 
 Invariant: compaction never introduces new digits or computed figures, so follow-ups quoting
 retained aggregates always pass the `numeros_del_resultado` check.
@@ -39,6 +46,29 @@ _MAX_KEPT_GROUPS = 12
 
 # Keys whose presence signals an error, clarification, or empty-data answer (already tiny).
 _SKIP_COMPACTION_KEYS = frozenset({"error", "necesita_aclaracion", "sin_datos"})
+
+
+def is_empty_answer(message: dict[str, Any]) -> bool:
+    """An assistant message with no text and no tool calls: what an empty model response gives."""
+    if message.get("role") != "assistant" or message.get("tool_calls"):
+        return False
+    content = message.get("content")
+    return not content.strip() if isinstance(content, str) else not content
+
+
+def sanitize_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return a view of `messages` without the leftovers of failed turns: empty assistant answers
+    are dropped, and of several `user` messages in a row only the last stays (the earlier ones
+    were never answered). Assistant messages with tool calls and tool messages always stay."""
+    out: list[dict[str, Any]] = []
+    for msg in messages:
+        if is_empty_answer(msg):
+            continue
+        if msg.get("role") == "user" and out and out[-1].get("role") == "user":
+            out[-1] = msg
+            continue
+        out.append(msg)
+    return out
 
 
 def compact_tool_content(content: str) -> str:
