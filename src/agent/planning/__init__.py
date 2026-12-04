@@ -30,7 +30,7 @@ KIND_SESSIONS = "sessions"
 
 # Changes whenever the instructions in prompts/ change, so a generation can be traced to the prompt
 # that produced it.
-PROMPT_VERSION = "planning-2026-10-13.1"
+PROMPT_VERSION = "planning-2026-12-04.2"
 
 _PROMPTS = Path(__file__).parent / "prompts"
 
@@ -43,11 +43,18 @@ def unprocessable(code: str, message: str) -> AppError:
     return AppError(422, code, message)
 
 
-def target_key(kind: str, class_id: UUID, experience_id: UUID | None, competency_id: UUID) -> str:
+def target_key(
+    kind: str,
+    class_id: UUID,
+    experience_id: UUID | None,
+    competency_id: UUID,
+    request_id: str | None = None,
+) -> str:
     """Identifies what a generation works on, so only one generation per target runs at a time
     (agent_generations_target_key)."""
     if kind == KIND_EXPERIENCE:
-        return f"planning:class:{class_id}:experience"
+        base = f"planning:class:{class_id}:experience"
+        return f"{base}:{request_id}" if request_id else base
     if kind == KIND_CRITERIA:
         return f"planning:exp:{experience_id}:criteria:{competency_id}"
     return f"planning:exp:{experience_id}:{kind}"

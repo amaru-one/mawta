@@ -26,44 +26,79 @@ class _State:
     offered: set[UUID]
     chosen: list[UUID]
     term: plan_repo.PlanTerm
+    mode: str
+    clarification_answer: str
 
 
-EXPERIENCE_TOOL = Tool(
-    name="proponer_experiencia",
-    description="Registra la propuesta de experiencia de aprendizaje para la revisión del docente.",
-    properties={
-        "title": {
-            "type": "string",
-            "description": "Título corto de la experiencia (máximo 8 palabras).",
+def _tool_for_mode(mode: str) -> Tool:
+    """Give each planning mode the smallest response schema it needs."""
+    if mode == "conversation":
+        return Tool(
+            name="orientar_docente",
+            description="Ask one helpful question or summarize a learning intention for confirmation.",
+            properties={
+                "action": {
+                    "type": "string",
+                    "enum": ["ask", "agreement"],
+                    "description": "Whether to ask a follow-up or propose an intention for confirmation.",
+                },
+                "question": {
+                    "type": "string",
+                    "description": "One short question for the teacher.",
+                },
+                "options": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Two to four concrete options for the teacher.",
+                },
+                "agreement_summary": {
+                    "type": "string",
+                    "description": "A concise learning intention for the teacher to confirm or adjust.",
+                },
+            },
+            required=["action", "question", "options", "agreement_summary"],
+        )
+    if mode == "alternative":
+        return Tool(
+            name="proponer_situacion_alternativa",
+            description="Rewrite only the learning situation as requested by the teacher.",
+            properties={
+                "situation_text": {
+                    "type": "string",
+                    "description": "The alternative situation, preserving paragraph breaks where useful.",
+                }
+            },
+            required=["situation_text"],
+        )
+    return Tool(
+        name="proponer_experiencia",
+        description="Draft a learning experience for the teacher to review.",
+        properties={
+            "title": {
+                "type": "string",
+                "description": "A short title of no more than eight words.",
+            },
+            "situation_text": {
+                "type": "string",
+                "description": "A meaningful situation of three to six sentences, ending with one or two challenging questions.",
+            },
+            "competency_ids": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Ids of the curriculum competencies the experience genuinely develops.",
+            },
+            "starts_on": {"type": "string", "description": "First day as YYYY-MM-DD."},
+            "ends_on": {"type": "string", "description": "Last day as YYYY-MM-DD."},
         },
-        "situation_text": {
-            "type": "string",
-            "description": "Situación significativa de 3 a 6 oraciones, con una o dos preguntas "
-            "retadoras al final.",
-        },
-        "competency_ids": {
-            "type": "array",
-            "items": {"type": "string"},
-            "description": "Ids de las competencias del área que trabaja la experiencia.",
-        },
-        "starts_on": {
-            "type": "string",
-            "description": "Primer día, YYYY-MM-DD, dentro de una ventana libre.",
-        },
-        "ends_on": {
-            "type": "string",
-            "description": "Último día, YYYY-MM-DD, dentro de la misma ventana libre.",
-        },
-    },
-    required=["title", "situation_text", "competency_ids", "starts_on", "ends_on"],
-)
+        required=["title", "situation_text", "competency_ids", "starts_on", "ends_on"],
+    )
 
 
 def _status_text(status: str) -> str:
     return {
-        "toca": "toca este trimestre",
-        "planificada": "ya planificada en este trimestre",
-    }.get(status, "puede esperar")
+        "toca": "planned for this term",
+        "planificada": "already covered this term",
+    }.get(status, "can wait")
 
 
 async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
@@ -72,9 +107,26 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
         term_id = UUID(inp["term_id"]) if inp.get("term_id") else None
         competency_ids: list[Any] = inp.get("competency_ids") or []
         chosen = [UUID(s) for s in competency_ids]
-        idea_text: Any = inp.get("idea_text") or ""
+        topic_text: Any = inp.get("topic_text") or inp.get("idea_text") or ""
         context_text: Any = inp.get("context_text") or ""
-        if not all(isinstance(v, str) for v in (idea_text, context_text)):
+        clarification_answer: Any = inp.get("clarification_text") or ""
+        mode: Any = inp.get("mode") or "proposal"
+        current_situation: Any = inp.get("current_situation") or ""
+        revision_request: Any = inp.get("revision_request") or ""
+        conversation: Any = inp.get("conversation") or []
+        if not all(
+            isinstance(v, str)
+            for v in (
+                topic_text,
+                context_text,
+                clarification_answer,
+                mode,
+                current_situation,
+                revision_request,
+            )
+        ) or not isinstance(conversation, list):
+            raise ValueError
+        if mode not in {"conversation", "proposal", "alternative"}:
             raise ValueError
     except (ValueError, TypeError, AttributeError):
         raise unprocessable("bad_request", "el pedido de propuesta no es válido") from None
@@ -85,7 +137,7 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
     )
     plan = await plan_repo.get_plan(conn, gen["class_id"], term)
     windows = await usable_windows(conn, gen["class_id"], term)
-    if not windows:
+    if mode == "proposal" and not windows:
         raise unprocessable(
             "no_free_weeks", "No quedan semanas libres en este periodo para una experiencia nueva."
         )
@@ -98,60 +150,157 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
             )
     status = {c["id"]: c["status"] for c in plan["competencies"]}
 
-    ctx = [f'<curriculo grado="{cur["grade"]["code"]}">']
+    ctx = [f'<curriculum grade="{cur["grade"]["code"]}">']
     for c in cur["competencies"]:
-        ctx.append(f"Competencia id={c['id']}: {c['name']}")
-        ctx += [f"  - Capacidad: {cap['name']}" for cap in c["capabilities"]]
-        ctx += [f"  - Desempeño del grado: {p['text']}" for p in c["performances"]]
-    ctx.append("</curriculo>")
+        ctx.append(f"Competency id={c['id']}: {c['name']}")
+        ctx += [f"  - Capability: {cap['name']}" for cap in c["capabilities"]]
+        ctx += [f"  - Grade performance: {p['text']}" for p in c["performances"]]
+    ctx.append("</curriculum>")
 
     pr = [
-        f"Periodo: {term.name}, del {term.public()['starts_on']} al {term.public()['ends_on']}.",
+        f"Term: {term.name}, from {term.public()['starts_on']} through {term.public()['ends_on']}.",
         "",
     ]
-    pr.append("Ventanas libres (sin otra experiencia), con sus días de clase:")
-    pr += [f"- del {w.starts_on} al {w.ends_on}: {w.class_dates} días de clase" for w in windows]
+    pr.append("Available date windows (no other experience scheduled), including class-day counts:")
+    pr += [f"- {w.starts_on} through {w.ends_on}: {w.class_dates} class days" for w in windows]
     if plan["non_teaching_days"]:
-        pr += ["", "Días sin clases (feriados, vacaciones y días de gestión):"]
+        pr += ["", "Non-teaching days (holidays, breaks, and school planning days):"]
         for n in plan["non_teaching_days"]:
             label = n["label"] if n["label"] is not None else n["kind"]
             if n["from"] == n["to"]:
                 pr.append(f"- {n['from']}: {label}")
             else:
-                pr.append(f"- del {n['from']} al {n['to']}: {label}")
-    pr += ["", "Seguimiento de competencias en el año:"]
+                pr.append(f"- {n['from']} through {n['to']}: {label}")
+    pr += ["", "Annual competency coverage:"]
     pr += [
         f"- id={c['id']} {c['name']}: {_status_text(status.get(c['id'], ''))}"
         for c in cur["competencies"]
     ]
     if chosen:
-        pr += ["", "El docente eligió estas competencias (usa exactamente estas): "
-               + ", ".join(str(i) for i in chosen)]  # fmt: skip
+        pr += [
+            "",
+            "Competencies selected by the teacher (use these exact ids): "
+            + ", ".join(str(i) for i in chosen),
+        ]
+    elif mode == "proposal":
+        pr += [
+            "",
+            "The teacher did not select competencies. Choose one to three that genuinely fit the topic.",
+        ]
     else:
-        pr += ["", "El docente no eligió competencias: elige tú entre 1 y 3 del área."]
-    pr += ["", f"<idea_del_docente>\n{idea_text.strip()}\n</idea_del_docente>"]
+        pr += ["", "No competencies have been selected. Do not choose any in this mode."]
+    pr += ["", f"<teacher_topic>\n{topic_text.strip()}\n</teacher_topic>"]
+    if clarification_answer.strip():
+        pr += [
+            "",
+            f"<confirmed_learning_intention>\n{clarification_answer.strip()}\n</confirmed_learning_intention>",
+        ]
     if context_text.strip():
-        pr += ["", f"<contexto_del_docente>\n{context_text.strip()}\n</contexto_del_docente>"]
+        pr += ["", f"<teacher_context>\n{context_text.strip()}\n</teacher_context>"]
     else:
         pr += [
             "",
-            "Contexto del docente: ninguno. No incluyas ningún evento, feria, aniversario, "
-            "campaña ni actividad social.",
+            "The teacher provided no context. Do not invent a school event, celebration, campaign, or social activity.",
         ]
+    if mode == "conversation":
+        pr += [
+            "",
+            "Mode: teacher guidance conversation. Write teacher-facing text in clear Peruvian Spanish. Do not draft an experience or choose competencies yet.",
+            "Read the full exchange and respond to the teacher's latest message. If the intended student action or learning is still broad or unclear, ask one short, useful follow-up and offer two to four concrete options. Use action=ask. Do not repeat a question the teacher already answered. Once the intention is specific enough, use action=agreement and summarize what students will do or learn so the teacher can confirm or adjust it.",
+            "If the conversation is empty, ask what the teacher wants students to do or learn with this topic.",
+            "",
+            "<conversation>",
+        ]
+        for turn in conversation:
+            if not isinstance(turn, dict):
+                raise unprocessable("bad_request", "el diálogo no es válido")
+            speaker, message = turn.get("speaker"), turn.get("text")
+            if speaker not in {"docente", "mawta"} or not isinstance(message, str):
+                raise unprocessable("bad_request", "el diálogo no es válido")
+            pr.append(f"{speaker}: {message.strip()}")
+        pr.append("</conversation>")
+    elif mode == "alternative":
+        pr += [
+            "",
+            "Mode: alternative situation. Write the result in clear Peruvian Spanish and preserve the teacher's topic and confirmed learning intention.",
+            "If a current situation is provided, use it as a reference and write a meaningfully different version. If none is provided (for example, the teacher is writing manually), draft a practical first situation from the topic and intention. Follow the requested change exactly when possible, such as moving an activity inside the school and having students work in pairs. If no change is requested, suggest a practical variation within the classroom or school. Do not add an event, outing, or resource the teacher did not mention. Return only the alternative situation; do not change the title, competencies, or dates.",
+        ]
+        if current_situation.strip():
+            pr.append(f"<current_situation>\n{current_situation.strip()}\n</current_situation>")
+        if revision_request.strip():
+            pr.append(
+                f"<teacher_requested_change>\n{revision_request.strip()}\n</teacher_requested_change>"
+            )
+        if conversation:
+            pr += ["<conversation>"]
+            for turn in conversation:
+                if not isinstance(turn, dict):
+                    raise unprocessable("bad_request", "el diálogo no es válido")
+                speaker, message = turn.get("speaker"), turn.get("text")
+                if speaker not in {"docente", "mawta"} or not isinstance(message, str):
+                    raise unprocessable("bad_request", "el diálogo no es válido")
+                pr.append(f"{speaker}: {message.strip()}")
+            pr.append("</conversation>")
+    else:
+        pr += [
+            "",
+            "Mode: experience proposal. Write teacher-facing text in clear Peruvian Spanish. Use the teacher's topic and confirmed learning intention, when provided.",
+            "Base the situation on the topic and intention, and use only the selected competencies when any were supplied. Do not ask another question. Propose a practical experience for this class and grade.",
+        ]
+        if conversation:
+            pr += ["", "<teacher_conversation>"]
+            for turn in conversation:
+                if not isinstance(turn, dict):
+                    raise unprocessable("bad_request", "el diálogo no es válido")
+                speaker, message = turn.get("speaker"), turn.get("text")
+                if speaker not in {"docente", "mawta"} or not isinstance(message, str):
+                    raise unprocessable("bad_request", "el diálogo no es válido")
+                pr.append(f"{speaker}: {message.strip()}")
+            pr.append("</teacher_conversation>")
     return Prepared(
         spec=Spec(
             system=system("experience", "\n".join(ctx)),
             prompt="\n".join(pr) + "\n",
-            tool=EXPERIENCE_TOOL,
-            max_tokens=2500,
+            tool=_tool_for_mode(mode),
+            max_tokens=2800 if mode == "proposal" else 900,
         ),
-        state=_State(offered=offered, chosen=chosen, term=term),
+        state=_State(
+            offered=offered,
+            chosen=chosen,
+            term=term,
+            mode=mode,
+            clarification_answer=clarification_answer.strip(),
+        ),
     )
 
 
 async def apply(conn: AsyncConnection, gen: dict[str, Any], prepared: Prepared, answer: Any) -> Any:
     st: _State = prepared.state
     a = decode(answer)
+    if st.mode == "conversation":
+        action = text_of(a.get("action"))
+        if action == "ask":
+            question = text_of(a.get("question")).strip()
+            options = [option.strip() for option in strings_of(a.get("options"))]
+            options = [option for option in options if option]
+            if not question or not 2 <= len(options) <= 4:
+                raise InvalidAnswer(
+                    "la pregunta debe incluir entre dos y cuatro opciones concretas"
+                )
+            return {"guidance": {"question": question, "options": options}}
+        if action == "agreement":
+            summary = text_of(a.get("agreement_summary")).strip()
+            if not summary:
+                raise InvalidAnswer("agreement_summary no puede ir vacío")
+            return {"agreement": {"summary": summary}}
+        raise InvalidAnswer("action debe ser ask o agreement")
+
+    if st.mode == "alternative":
+        situation = text_of(a.get("situation_text")).strip()
+        if not situation:
+            raise InvalidAnswer("situation_text no puede ir vacío")
+        return {"alternative": {"situation_text": situation}}
+
     title = clean(text_of(a.get("title")))
     situation = text_of(a.get("situation_text")).strip()
     competency_ids = strings_of(a.get("competency_ids"))

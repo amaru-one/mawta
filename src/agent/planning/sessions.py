@@ -14,7 +14,6 @@ from agent.planning import (
     decode,
     dicts_of,
     experience_id_of,
-    strings_of,
     system,
     text_of,
 )
@@ -30,41 +29,47 @@ class _State:
     experience_id: UUID
 
 
-SESSIONS_TOOL = Tool(
-    name="proponer_sesiones",
-    description="Registra el esquema ligero de sesiones propuesto para las fechas de clase sin "
-    "sesión.",
-    properties={
-        "sessions": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "date": {
-                        "type": "string",
-                        "description": "Una de las fechas vacías, YYYY-MM-DD.",
+def sessions_tool(dates: list[str], evidence_ids: list[str]) -> Tool:
+    """Constrain the model to one compact entry for each available class date."""
+    return Tool(
+        name="proponer_sesiones",
+        description="Register a concise outline for the class dates without a session.",
+        properties={
+            "sessions": {
+                "type": "array",
+                "minItems": len(dates),
+                "maxItems": len(dates),
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "date": {
+                            "type": "string",
+                            "enum": dates,
+                            "description": "An available class date in YYYY-MM-DD format.",
+                        },
+                        "title": {
+                            "type": "string",
+                            "maxLength": 80,
+                            "description": "A short title of no more than eight words.",
+                        },
+                        "topics": {
+                            "type": "string",
+                            "maxLength": 220,
+                            "description": "One concise line of topics, based on the criteria.",
+                        },
+                        "planned_evidence_id": {
+                            "type": "string",
+                            "enum": ["", *evidence_ids],
+                            "description": "An unplaced evidence ID collected in this session, or an empty string.",
+                        },
                     },
-                    "title": {
-                        "type": "string",
-                        "description": "Título corto de la sesión (máximo 8 palabras).",
-                    },
-                    "topics": {
-                        "type": "string",
-                        "description": "Temas de la sesión, en una línea.",
-                    },
-                    "planned_evidence_id": {
-                        "type": "string",
-                        "description": "Id (uuid) de la evidencia que se recoge en esta sesión, "
-                        "copiado de la lista de evidencias sin sesión; cadena vacía si la sesión "
-                        "no lleva evidencia.",
-                    },
+                    "required": ["date", "title", "topics", "planned_evidence_id"],
                 },
-                "required": ["date", "title", "topics", "planned_evidence_id"],
-            },
+            }
         },
-    },
-    required=["sessions"],
-)
+        required=["sessions"],
+    )
+
 
 # Indexed by isoweekday() % 7: Sunday is 0.
 WEEKDAYS = ("domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado")
@@ -102,9 +107,9 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
         lines += [f"- {s['date']}: {s['title']}" for s in exp["sessions"]]
     unplaced = [e for e in exp["evidences"] if e["session_date"] is None]
     if unplaced:
-        lines += ["", "Evidencias sin sesión (ubícalas):"]
+        lines += ["", "Unplaced evidence (assign each to the session where it is collected):"]
         lines += [f"- id={e['id']} {e['name']} ({e['kind']})" for e in unplaced]
-    lines += ["", "Fechas de clase vacías (propón una sesión para cada una):"]
+    lines += ["", "Available class dates (return exactly one session for each):"]
     for d in empty:
         weekday = WEEKDAYS[date.fromisoformat(d).isoweekday() % 7]
         lines.append(f"- {d} ({weekday})")
@@ -112,8 +117,8 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
         spec=Spec(
             system=system("sessions", ""),
             prompt="\n".join(lines) + "\n",
-            tool=SESSIONS_TOOL,
-            max_tokens=6000,
+            tool=sessions_tool(empty, [str(e["id"]) for e in unplaced]),
+            max_tokens=min(6000, max(1500, len(empty) * 500)),
         ),
         state=_State(exp_id),
     )
@@ -134,10 +139,11 @@ async def apply(
         )
         for s in raw_items
     ]
-    _ = strings_of
-
     exp = await repo.get_experience(conn, st.experience_id)
-    empty = {d: True for d in empty_dates(exp)}
+    expected_dates = empty_dates(exp)
+    if len(items) != len(expected_dates) or {item[0] for item in items} != set(expected_dates):
+        raise InvalidAnswer("devuelve exactamente una sesión para cada fecha vacía")
+    empty = {d: True for d in expected_dates}
     unplaced = {e["id"]: True for e in exp["evidences"] if e["session_date"] is None}
     dates: list[str] = []
     reasons: list[str] = []

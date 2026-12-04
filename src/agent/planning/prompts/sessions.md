@@ -1,9 +1,8 @@
-Tarea: propón un esquema ligero de sesiones para las fechas de clase de la experiencia que todavía no tienen sesión.
+Propose a lightweight outline for the experience's class dates that do not yet have a session.
 
-Cómo hacerlo:
-- Propón una sesión por cada fecha vacía que te doy, usando exactamente esas fechas.
-- Cada sesión tiene un título corto (máximo 8 palabras) y una línea de temas que sale de los criterios de la experiencia (y de su desempeño, si lo tienen).
-- Ordena las sesiones como una secuencia con sentido: partir de la situación y los saberes previos, construir lo necesario, producir, y cerrar con la presentación y la reflexión. No planifiques un evento o feria salvo que el contexto del docente lo traiga.
-- Ubica cada evidencia sin sesión en la fecha donde se recoge (normalmente hacia el final de su proceso): copia su id en el campo planned_evidence_id de esa sesión. No la menciones en topics: la ubicación solo cuenta si va en planned_evidence_id.
-- Cada evidencia va en una sola sesión y cada sesión tiene a lo sumo una evidencia. En las demás sesiones deja planned_evidence_id como cadena vacía.
-- Todas las evidencias sin sesión deben quedar ubicadas.
+- Return exactly one session for each available date, using each date exactly once.
+- Give each session a short title (up to eight words) and one concise line of topics based on the experience criteria and, when available, their grade performance.
+- Sequence the sessions meaningfully. With only a few dates, focus on the actual learning task instead of forcing a long sequence. Do not add a fair, outing, or school event unless the teacher supplied it as context.
+- Assign each unplaced evidence to the session where students will produce it, usually near the end of its process. Copy its ID to `planned_evidence_id`; do not put evidence IDs in `topics`.
+- Assign no more than one evidence to a session. Use an empty string in `planned_evidence_id` when that session collects no evidence.
+- Keep every title and topic line concise. Return only the JSON object required by the tool schema; do not add explanations.

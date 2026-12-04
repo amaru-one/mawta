@@ -100,9 +100,7 @@ async def list_messages(
     out: list[dict[str, Any]] = []
     for r in rows.mappings():
         raw_blocks = r["blocks"] if isinstance(r["blocks"], list) else []
-        shown_blocks = (
-            present_blocks(raw_blocks, r["id"]) if r["author"] == "mawta" else raw_blocks
-        )
+        shown_blocks = present_blocks(raw_blocks, r["id"]) if r["author"] == "mawta" else raw_blocks
         msg: dict[str, Any] = {
             "id": r["id"],
             "author": r["author"],
