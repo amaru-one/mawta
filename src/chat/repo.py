@@ -15,7 +15,6 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from chat.prompt import SchoolContext
-from chat.suggestions import suggest_follow_ups
 from chat.tools.blocks import present_blocks
 from db import fetch_one, scalar
 from mawta_schema import api_views as v
@@ -89,7 +88,6 @@ async def list_messages(
             M.author,
             M.protocol_version,
             M.blocks,
-            M.tool_calls,
             M.created_at,
             F.rating.label("fb_rating"),
             F.reason.label("fb_reason"),
@@ -119,10 +117,6 @@ async def list_messages(
                 }
                 if r["fb_rating"] is not None
                 else None
-            )
-            msg["sugerencias"] = suggest_follow_ups(
-                r["tool_calls"] if isinstance(r["tool_calls"], list) else [],
-                r["blocks"] if isinstance(r["blocks"], list) else [],
             )
         out.append(msg)
     return out

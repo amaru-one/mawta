@@ -26,8 +26,7 @@ Streamed events:
                                                compact link to open an oversized saved block
                                                in the dedicated full-page view
     error    {"codigo", "mensaje"}
-    fin      {"message_id", "sugerencias"?}    the answer is complete and saved; optional
-                                               deterministic follow-up prompt chips
+    fin      {"message_id"}                    the answer is complete and saved
 
 Saved blocks (chat.messages.blocks) store the canonical full blocks in texto-first order: the
 streamed texto deltas become one {"tipo": "texto", "md": "..."} block, followed by any data blocks

@@ -65,7 +65,7 @@ Someone else's chat answers 404, never 403.
   blocks above the inline visual limit (>15 rows or >15 bar groups) are projected to
   `enlace_bloque` so the director can open them in a dedicated full-screen view;
 - `error`;
-- `fin`: the last event, with the saved message's `message_id` and optional deterministic `sugerencias` follow-up prompt chips.
+- `fin`: the last event, with the saved message's `message_id`.
 
 The UI ignores any `tipo` it does not know.
 

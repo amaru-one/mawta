@@ -344,7 +344,7 @@ TOOL = Tool(
         "more consecutive periods, ending in the last period with levels. The streak counts "
         "consecutive periods; a period with no level in that competency breaks it. Use it for "
         '"en riesgo", "C seguidas" or "dos trimestres en C", and to find which grades, áreas or '
-        "competencies concentrate persistent difficulty before suggesting where to focus support. "
+        "competencies concentrate persistent difficulty. "
         "Supports on-demand summary charts via vista (grafico_grado or grafico_area) when the "
         "director explicitly asks for a chart."
     ),

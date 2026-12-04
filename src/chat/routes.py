@@ -25,7 +25,6 @@ from chat.prompt import SchoolContext, build_system_prompt
 from chat.protocol import event, to_sse
 from chat.service import ChatService, daily_limit
 from chat.status import question_status
-from chat.suggestions import suggest_follow_ups
 from chat.tools.blocks import present_blocks
 from db import Database, RequestCtx
 from errors import AppError
@@ -386,8 +385,7 @@ async def _answer(
                     )
                 )
             )
-        suggestions = suggest_follow_ups(tool_calls, stored_blocks, stop_reason=stop_reason)
-        await events.put(to_sse(event("fin", message_id=str(message_id), sugerencias=suggestions)))
+        await events.put(to_sse(event("fin", message_id=str(message_id))))
     except Exception:
         # Saving failed: the stream ends without `fin`; the question is kept, the UI offers retry.
         log.exception("saving the answer of thread %s failed", thread_id)
