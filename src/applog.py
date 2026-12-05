@@ -83,6 +83,10 @@ def log(logger: logging.Logger | None, level: int, msg: str, **fields: Any) -> N
         logger.log(level, msg, extra={"fields": fields})
 
 
+def debug(logger: logging.Logger | None, msg: str, **fields: Any) -> None:
+    log(logger, logging.DEBUG, msg, **fields)
+
+
 def info(logger: logging.Logger | None, msg: str, **fields: Any) -> None:
     log(logger, logging.INFO, msg, **fields)
 
