@@ -9,6 +9,7 @@ import httpx
 from starlette.applications import Starlette
 
 from chat import routes
+from chat.graph import thread_key
 from chat.llm import ModelTurn
 from chat.service import ChatService
 from db import Database, RequestCtx
@@ -54,7 +55,7 @@ async def test_an_abandoned_stream_still_saves_the_whole_answer(
         question_id = await repo.add_director_message(
             conn, ANA, thread["id"], "¿Qué secciones tiene mi colegio?"
         )
-    chat.take_slot()
+    chat.take_slot(thread_key(ANA, thread["id"]))
     events = routes.start_answer(
         chat, db, ctx, thread["id"], question_id, "¿Qué secciones tiene mi colegio?", "Cristo Rey"
     )

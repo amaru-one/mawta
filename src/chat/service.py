@@ -38,6 +38,14 @@ def daily_limit(asked: int) -> AppError:
     )
 
 
+def answer_in_progress() -> AppError:
+    return AppError(
+        409,
+        "respuesta_en_curso",
+        "Mawta todavía está respondiendo la pregunta anterior de este chat",
+    )
+
+
 def busy() -> AppError:
     return AppError(
         429, "chat_busy", "el chat está respondiendo otras preguntas; inténtalo en unos segundos"
@@ -59,6 +67,10 @@ class ChatService:
     # Questions being answered now. The app runs on one event loop and nothing awaits between
     # the check and the increment, so a plain counter is enough.
     answering: int = field(default=0, init=False)
+    # The chats with an answer in flight (thread_key of director and chat): one at a time per
+    # chat, so a retry or a reload can never start a second answer on the same LangGraph thread.
+    # In memory for the same reason as the counter: one process, one event loop.
+    answering_threads: set[str] = field(default_factory=set, init=False)
     # The tasks answering them. An answer runs to its end and is saved even when the director's
     # connection is gone (roadmap level 1, item 7); shutdown waits for them.
     tasks: set[asyncio.Task[None]] = field(default_factory=set, init=False)
@@ -119,17 +131,26 @@ class ChatService:
         """What the tools get besides the database, for each question's graph config."""
         return ToolDeps(embedder=self.embedder)
 
-    def take_slot(self) -> None:
-        """Claim one of the chat_max_concurrent answering slots, or refuse with chat_busy. The
-        caller must call release_slot() when the answer ends."""
+    def take_slot(self, key: str) -> None:
+        """Claim the chat `key` (its thread_key) and one of the chat_max_concurrent answering
+        slots: refuse with respuesta_en_curso while that chat is already being answered, or with
+        chat_busy when every slot is taken. The caller must call release_slot(key) when the
+        answer ends."""
         if not self.ready:
             raise unavailable()
+        if key in self.answering_threads:
+            raise answer_in_progress()
         if self.answering >= self.settings.chat_max_concurrent:
             raise busy()
+        self.answering_threads.add(key)
         self.answering += 1
 
-    def release_slot(self) -> None:
+    def release_slot(self, key: str) -> None:
+        self.answering_threads.discard(key)
         self.answering -= 1
+
+    def is_answering(self, key: str) -> bool:
+        return key in self.answering_threads
 
     def track(self, task: asyncio.Task[None]) -> None:
         self.tasks.add(task)

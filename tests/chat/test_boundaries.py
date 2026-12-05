@@ -112,15 +112,14 @@ async def test_too_many_questions_at_once_are_refused(
     client = await chat_client_for(llm, chat_max_concurrent=1)
     me = await session(ANA)
     thread = (await client.post("/threads", headers=me)).json()["id"]
+    other = (await client.post("/threads", headers=me)).json()["id"]
 
     first = asyncio.create_task(
         client.post(f"/threads/{thread}/messages", json={"texto": "uno"}, headers=me)
     )
-    for _ in range(100):
-        if llm.calls:
-            break
-        await asyncio.sleep(0.02)
-    second = await client.post(f"/threads/{thread}/messages", json={"texto": "dos"}, headers=me)
+    await _until(lambda: len(llm.calls) == 1)
+    # Another chat: the same chat would get respuesta_en_curso first.
+    second = await client.post(f"/threads/{other}/messages", json={"texto": "dos"}, headers=me)
     assert second.status_code == 429
     assert second.json()["error"]["code"] == "chat_busy"
 
@@ -128,6 +127,84 @@ async def test_too_many_questions_at_once_are_refused(
     assert events((await first).text)[-1]["tipo"] == "fin"
     third = await client.post(f"/threads/{thread}/messages", json={"texto": "tres"}, headers=me)
     assert third.status_code == 200 and events(third.text)[-1]["tipo"] == "fin"
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    for _ in range(100):
+        if condition():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the condition never held")
+
+
+def _answering(threads: list[dict[str, Any]], thread_id: str) -> bool:
+    return next(t["answering"] for t in threads if t["id"] == thread_id)
+
+
+async def test_a_chat_answers_one_question_at_a_time(
+    chat_client_for: ChatClientFor, session: Session, admin: Admin
+):
+    llm = GatedLLM()
+    llm.script(text_turn("uno"), text_turn("tres"))
+    client = await chat_client_for(llm)
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()["id"]
+
+    first = asyncio.create_task(
+        client.post(f"/threads/{thread}/messages", json={"texto": "uno"}, headers=me)
+    )
+    await _until(lambda: len(llm.calls) == 1)
+    assert _answering((await client.get("/threads", headers=me)).json(), thread) is True
+
+    # A retry or a reload while the answer is in flight: refused before anything is saved.
+    second = await client.post(f"/threads/{thread}/messages", json={"texto": "uno"}, headers=me)
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "respuesta_en_curso"
+    messages = (await client.get(f"/threads/{thread}/messages", headers=me)).json()
+    assert [m["author"] for m in messages] == ["director"]
+
+    llm.gate.set()
+    assert events((await first).text)[-1]["tipo"] == "fin"
+    assert _answering((await client.get("/threads", headers=me)).json(), thread) is False
+    third = await client.post(f"/threads/{thread}/messages", json={"texto": "tres"}, headers=me)
+    assert third.status_code == 200 and events(third.text)[-1]["tipo"] == "fin"
+
+    messages = (await client.get(f"/threads/{thread}/messages", headers=me)).json()
+    assert [m["author"] for m in messages] == ["director", "mawta", "director", "mawta"]
+    bank = await (
+        await admin.execute(
+            "select count(*) as n from chat.question_bank b"
+            " join chat.messages m on m.id = b.message_id where m.thread_id = %s",
+            (thread,),
+        )
+    ).fetchone()
+    assert bank is not None and bank["n"] == 2, "the refused question has no row in the bank"
+
+
+async def test_another_chat_can_ask_while_one_is_answering(
+    chat_client_for: ChatClientFor, session: Session
+):
+    llm = GatedLLM()
+    llm.script(text_turn("uno"), text_turn("dos"))
+    client = await chat_client_for(llm)
+    me = await session(ANA)
+    one = (await client.post("/threads", headers=me)).json()["id"]
+    two = (await client.post("/threads", headers=me)).json()["id"]
+
+    first = asyncio.create_task(
+        client.post(f"/threads/{one}/messages", json={"texto": "uno"}, headers=me)
+    )
+    await _until(lambda: len(llm.calls) == 1)
+    second = asyncio.create_task(
+        client.post(f"/threads/{two}/messages", json={"texto": "dos"}, headers=me)
+    )
+    await _until(lambda: len(llm.calls) == 2)
+
+    threads = (await client.get("/threads", headers=me)).json()
+    assert _answering(threads, one) is True and _answering(threads, two) is True
+    llm.gate.set()
+    for answer in (await first, await second):
+        assert answer.status_code == 200 and events(answer.text)[-1]["tipo"] == "fin"
 
 
 async def test_the_daily_limit_counts_the_directors_questions_of_the_school_day(

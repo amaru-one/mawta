@@ -42,6 +42,8 @@ MAX_PARALLEL_TOOLS = 4
 
 CUT_OFF = "La respuesta quedó incompleta. Intenta preguntarlo de forma más breve o por partes."
 
+WRITING = "Redactando la respuesta…"
+
 # Same words as respuesta_fallida (chat/routes.py): to the director both are a failed answer.
 EMPTY_ANSWER = "No pudimos responder ahora. Inténtalo de nuevo en unos segundos."
 
@@ -97,6 +99,10 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
         # A model that writes «fuera_de_alcance» instead of calling it is answered as if it had
         # called it: the director never reads the tool's name (chat/scope_text.py).
         guard = ScopeTextGuard(lambda text: writer({"kind": "text", "delta": text}))
+        if state["model_calls"] > 0:
+            # After a tool round the model reads the results and writes: say so, instead of
+            # leaving the last tool's status on screen while it works.
+            writer({"kind": "status", "texto": WRITING})
         # Sanitize first, so the compaction counts only real turns.
         history = compact_messages(sanitize_messages(state["messages"]))
         turn = await llm.respond(configurable["system"], history, TOOLS, guard.feed)
