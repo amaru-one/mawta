@@ -19,6 +19,9 @@ Streamed events:
     matriz   {"titulo", "columnas", "filas": [{"grupo", "etiqueta", "celdas"}], "nota"}
                                                rows grouped under a heading × columns; a
                                                null cell is empty
+    lineas   {"titulo", "eje_x", "unidad", "series": [{"etiqueta", "valores", "tono"}], "nota"}
+                                               multi-point temporal series (3+ periods or
+                                               weekly attendance); null is a missing point
     enlace_bloque {"message_id", "block_index", "bloque_tipo", "titulo", "resumen", "total_filas", "nota"?}
                                                compact link to open an oversized saved block
                                                in the dedicated full-page view

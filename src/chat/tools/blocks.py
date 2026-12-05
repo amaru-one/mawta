@@ -1,6 +1,6 @@
 """The blocks a tool can show the director (protocol v1): tabla, barras, barras_apiladas,
-barras_variacion, matriz, and enlace_bloque (the lightweight link emitted when a saved block is
-too large to render inline in the chat).
+barras_variacion, matriz, lineas, and enlace_bloque (the lightweight link emitted when a saved
+block is too large to render inline in the chat).
 
 The tool builds the block from the database and picks its kind; the model only decides whether to
 show it (mostrar_bloque) and, where supported, which view (vista), never what it contains.
@@ -86,6 +86,25 @@ def matrix(
         "filas": [
             {"grupo": group, "etiqueta": label, "celdas": cells} for group, label, cells in rows
         ],
+        "nota": note,
+    }
+
+
+def trend_lines(
+    title: str,
+    x_labels: list[str],
+    series: list[dict[str, Any]],
+    note: str,
+    *,
+    unit: str = "%",
+) -> dict[str, Any]:
+    """Multi-point temporal series (periods or ISO weeks); None is a missing point, never 0."""
+    return {
+        "tipo": "lineas",
+        "titulo": title,
+        "eje_x": x_labels,
+        "unidad": unit,
+        "series": series,
         "nota": note,
     }
 

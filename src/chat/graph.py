@@ -17,6 +17,7 @@ route turns those reports into protocol v1 events. The question's trace arrives 
 configurable["trace"]: each tool run is a span of it, each model turn adds to its totals.
 """
 
+import asyncio
 import json
 import logging
 import operator
@@ -26,6 +27,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
 from langgraph.graph import START, StateGraph
 
+from chat.compaction import compact_messages, is_empty_answer, sanitize_messages
 from chat.llm import LLM
 from chat.scope_text import ScopeTextGuard
 from chat.tools import TOOL_STATUS, TOOLS, ToolOutcome, block_requested, run_tool
@@ -35,7 +37,13 @@ from chat.tracing import QuestionTrace, no_question
 
 log = logging.getLogger(__name__)
 
+# Bounds per-turn concurrent DB transactions so one multi-tool turn cannot exhaust the pool.
+MAX_PARALLEL_TOOLS = 4
+
 CUT_OFF = "La respuesta quedó incompleta. Intenta preguntarlo de forma más breve o por partes."
+
+# Same words as respuesta_fallida (chat/routes.py): to the director both are a failed answer.
+EMPTY_ANSWER = "No pudimos responder ahora. Inténtalo de nuevo en unos segundos."
 
 LIMIT_REACHED = (
     "No pude terminar de responder: la pregunta necesitó más consultas de las que "
@@ -89,7 +97,9 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
         # A model that writes «fuera_de_alcance» instead of calling it is answered as if it had
         # called it: the director never reads the tool's name (chat/scope_text.py).
         guard = ScopeTextGuard(lambda text: writer({"kind": "text", "delta": text}))
-        turn = await llm.respond(configurable["system"], state["messages"], TOOLS, guard.feed)
+        # Sanitize first, so the compaction counts only real turns.
+        history = compact_messages(sanitize_messages(state["messages"]))
+        turn = await llm.respond(configurable["system"], history, TOOLS, guard.feed)
         turn = guard.finish(turn)
         _trace(configurable).model_turn(turn)
         writer(
@@ -100,6 +110,11 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                 "output_tokens": turn.output_tokens,
             }
         )
+        if is_empty_answer(turn.message):
+            # An empty stream is a failure, not an answer: the director gets the error and
+            # «Reintentar», the bank marks it parcial, and the history keeps no empty message.
+            writer({"kind": "error", "codigo": "respuesta_vacia", "mensaje": EMPTY_ANSWER})
+            return {"model_calls": state["model_calls"] + 1, "stop_reason": "vacia"}
         if turn.stop_reason == "content_filter":
             writer(
                 {
@@ -119,7 +134,6 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
     async def tools(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
         writer = get_stream_writer()
         configurable = config.get("configurable", {})
-        results: list[dict[str, Any]] = []
         calls: list[dict[str, Any]] = state["messages"][-1]["tool_calls"]
         # A stage the director never named is dropped from the arguments: the tool then offers
         # primaria and secundaria and the chat asks (chat/tools/resolve.py).
@@ -128,34 +142,30 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
             for m in state["messages"]
             if m["role"] == "user" and isinstance(m.get("content"), str)
         )
-        # The tools run as mawta_chat: whatever the model asks for can only read chat_api.
-        async with configurable["db"].chat_tx(configurable["ctx"]) as conn:
+        trace = _trace(configurable)
+
+        if any(call["function"]["name"] == OUT_OF_SCOPE_TOOL.name for call in calls):
+            # Short-circuit: run no database queries and emit no blocks, while still answering
+            # every tool_call_id so later turns never see an orphaned tool call.
+            writer(
+                {
+                    "kind": "status",
+                    "texto": TOOL_STATUS.get(OUT_OF_SCOPE_TOOL.name, "Consultando…"),
+                }
+            )
+            results: list[dict[str, Any]] = []
             for call in calls:
                 name = call["function"]["name"]
-                writer({"kind": "status", "texto": TOOL_STATUS.get(name, "Consultando…")})
                 tool_in, ok = tool_input(call["function"]["arguments"])
                 if ok:
                     tool_in = drop_unsaid_stage(tool_in, said)
-                with _trace(configurable).tool(name, tool_in) as span:
-                    if not ok:
-                        outcome = ToolOutcome(
-                            result={"error": "the arguments are not valid JSON"}, is_error=True
-                        )
-                    else:
-                        try:
-                            outcome = await run_tool(name, tool_in, conn, configurable.get("deps"))
-                        except Exception:
-                            log.exception("tool %s failed", name)
-                            outcome = ToolOutcome(
-                                result={"error": "the query failed"}, is_error=True
-                            )
+                with trace.tool(name, tool_in) as span:
+                    outcome = (
+                        ToolOutcome(result={"respuesta": OUT_OF_SCOPE})
+                        if name == OUT_OF_SCOPE_TOOL.name
+                        else ToolOutcome(result={"omitido": "fuera_de_alcance"})
+                    )
                     span.result(outcome.result, outcome.is_error)
-                # Only a call that asked to show its block reaches the director (and is saved
-                # with the message): the tools already hold theirs back otherwise, and this keeps
-                # it so for any tool that forgets.
-                if block_requested(tool_in):
-                    for shown in outcome.blocks:
-                        writer({"kind": "block", "block": shown})
                 writer(
                     {
                         "kind": "tool_call",
@@ -165,8 +175,6 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                         "is_error": outcome.is_error,
                     }
                 )
-                # An error is said in the content itself: the format has no
-                # is_error flag.
                 results.append(
                     {
                         "role": "tool",
@@ -174,13 +182,80 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                         "content": json.dumps(outcome.result, ensure_ascii=False, default=str),
                     }
                 )
-        if any(call["function"]["name"] == OUT_OF_SCOPE_TOOL.name for call in calls):
             # The fixed answer is the code's, word for word: the model writes nothing.
             writer({"kind": "text", "delta": OUT_OF_SCOPE})
             return {
                 "messages": [*results, {"role": "assistant", "content": OUT_OF_SCOPE}],
                 "stop_reason": "fuera_de_alcance",
             }
+
+        last_status: str | None = None
+        for call in calls:
+            status = TOOL_STATUS.get(call["function"]["name"], "Consultando…")
+            if status != last_status:
+                writer({"kind": "status", "texto": status})
+                last_status = status
+
+        sem = asyncio.Semaphore(MAX_PARALLEL_TOOLS)
+        db = configurable["db"]
+        ctx = configurable["ctx"]
+
+        async def run_one(call: dict[str, Any]) -> tuple[dict[str, Any], Any, ToolOutcome]:
+            name = call["function"]["name"]
+            tool_in, ok = tool_input(call["function"]["arguments"])
+            if ok:
+                tool_in = drop_unsaid_stage(tool_in, said)
+            async with sem:
+                with trace.tool(name, tool_in) as span:
+                    if not ok:
+                        outcome = ToolOutcome(
+                            result={"error": "the arguments are not valid JSON"}, is_error=True
+                        )
+                    else:
+                        try:
+                            # Each parallel call opens its own read-only transaction as mawta_chat:
+                            # whatever the model asks for can only read chat_api.
+                            async with db.chat_tx(ctx) as conn:
+                                outcome = await run_tool(
+                                    name, tool_in, conn, configurable.get("deps")
+                                )
+                        except Exception:
+                            log.exception("tool %s failed", name)
+                            outcome = ToolOutcome(
+                                result={"error": "the query failed"}, is_error=True
+                            )
+                    span.result(outcome.result, outcome.is_error)
+            return call, tool_in, outcome
+
+        outcomes = await asyncio.gather(*(run_one(call) for call in calls))
+
+        results = []
+        for call, tool_in, outcome in outcomes:
+            name = call["function"]["name"]
+            # Only a call that asked to show its block reaches the director (and is saved
+            # with the message): the tools already hold theirs back otherwise, and this keeps
+            # it so for any tool that forgets.
+            if block_requested(tool_in):
+                for shown in outcome.blocks:
+                    writer({"kind": "block", "block": shown})
+            writer(
+                {
+                    "kind": "tool_call",
+                    "name": name,
+                    "input": tool_in,
+                    "result": outcome.result,
+                    "is_error": outcome.is_error,
+                }
+            )
+            # An error is said in the content itself: the format has no
+            # is_error flag.
+            results.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                    "content": json.dumps(outcome.result, ensure_ascii=False, default=str),
+                }
+            )
         return {"messages": results}
 
     # A tool call is always answered with its tool message, even after a

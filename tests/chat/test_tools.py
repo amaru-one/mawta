@@ -54,12 +54,13 @@ async def call(
         await db.close()
 
 
-def test_twenty_tools_each_with_a_status_and_closed_parameters():
+def test_twenty_two_tools_each_with_a_status_and_closed_parameters():
     names = [t["function"]["name"] for t in TOOLS]
     assert names == [
         "datos_del_colegio",
         "resumen_de_niveles",
         "comparar_periodos",
+        "evolucion_temporal",
         "alumnos_con_c",
         "riesgo_por_competencia",
         "proyeccion_de_promocion",
@@ -122,6 +123,7 @@ def test_mostrar_bloque_is_a_boolean_and_only_true_shows():
         ("datos_del_colegio", {}),
         ("resumen_de_niveles", {}),
         ("comparar_periodos", {}),
+        ("evolucion_temporal", {}),
         ("alumnos_con_c", {}),
         ("riesgo_por_competencia", {}),
         ("proyeccion_de_promocion", {}),
@@ -469,6 +471,8 @@ async def test_risk_counts_consecutive_c_and_a_period_without_level_breaks_it(ch
     assert list(names) == ["MAT-C1", "MAT-C2"]
     assert all(name and "·" not in name for name in names.values())
     assert "racha_minima" in out.result["formato_competencias"]
+    assert "no es un ranking" in out.result["formato_competencias"]
+    assert "de más a menos" not in out.result["formato_competencias"]
     # Bruno: C, —, C (broken). Diego: C, C, B (ends in B). Fabiola: one period only.
     assert out.result["alumnos_en_riesgo"] == 2
     assert out.result["total_casos_en_riesgo"] == 2
@@ -490,7 +494,7 @@ def _risk_case(student: int, code: str, streak: int) -> dict[str, Any]:
     }
 
 
-def test_risk_model_rows_put_the_most_affected_students_first():
+def test_risk_model_rows_are_listed_in_grade_order_never_as_a_ranking():
     found = [
         _risk_case(1, "MAT-C1", 2),
         _risk_case(2, "MAT-C1", 2),
@@ -500,17 +504,34 @@ def test_risk_model_rows_put_the_most_affected_students_first():
     ]
     rows, names = competency_risk.compact_student_rows(found, 2)
 
-    # More competencies first; same count: the longer streak; then the original (grade) order.
+    # found comes in grade, section and surname order; the rows keep it.
     assert [(r["alumno"], r["competencias"]) for r in rows] == [
+        ("Alumno 001", ["MAT-C1"]),
         ("Alumno 002", ["MAT-C1", "COM-C1"]),
         ("Alumno 003", ["MAT-C1×3"]),
-        ("Alumno 001", ["MAT-C1"]),
         ("Alumno 004", ["COM-C1"]),
     ]
     assert names == {
         "MAT-C1": "Nombre largo de la competencia MAT-C1 del área",
         "COM-C1": "Nombre largo de la competencia COM-C1 del área",
     }
+
+
+def test_a_cut_list_keeps_the_most_affected_students_in_grade_order():
+    # 70 students with one competency each, except the last ones in grade order: 65-69 have three
+    # and 64 has a longer streak. Only MAX_MODEL_ROWS (60) reach the model.
+    found = [
+        _risk_case(student, code, 3 if student == 64 else 2)
+        for student in range(70)
+        for code in (["MAT-C1", "COM-C1", "CYT-C1"] if student >= 65 else ["MAT-C1"])
+    ]
+    rows, _ = competency_risk.compact_student_rows(found, 2)
+
+    visible = rows_for_model(rows)
+    assert visible["total_filas"] == 70
+    shown = [int(r["alumno"].split()[-1]) for r in visible["filas"]]
+    # The six most affected are in, the mildest of the rest are out, and the order is grade order.
+    assert shown == [*range(54), 64, 65, 66, 67, 68, 69]
 
 
 def test_risk_model_rows_stay_small_for_the_whole_school():

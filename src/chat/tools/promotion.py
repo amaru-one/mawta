@@ -248,7 +248,9 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         section[p.situation] += 1
         grade = per_grade.setdefault(s["grade_long"], dict.fromkeys(SITUATIONS, 0))
         grade[p.situation] += 1
-        if p.situation != PROMOTED and (wanted_situation is None or p.situation == wanted_situation):
+        if p.situation != PROMOTED and (
+            wanted_situation is None or p.situation == wanted_situation
+        ):
             flagged.append({"alumno": s["full_name"], "seccion": s["section_name"],
                             "situacion_proyectada": p.situation, "motivo": p.reason,
                             **p.detail})  # fmt: skip
