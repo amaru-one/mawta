@@ -100,6 +100,38 @@ async def test_a_model_failure_becomes_an_error_event_and_is_saved(
     assert messages[-1]["blocks"][0]["codigo"] == "respuesta_fallida"
 
 
+async def test_a_failed_answer_frees_the_chat_for_the_next_question(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(RuntimeError("the API is down"), text_turn("Tres secciones."))
+
+    failed = await ask(client, me, thread["id"], "¿Qué secciones hay?")
+    again = await ask(client, me, thread["id"], "¿Qué secciones hay?")
+
+    assert [e["tipo"] for e in failed][-2:] == ["error", "fin"]
+    assert again[-1]["tipo"] == "fin"
+    assert "".join(e["delta"] for e in again if e["tipo"] == "texto") == "Tres secciones."
+
+
+async def test_after_a_tool_round_the_chat_says_it_is_writing(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(tool_turn(), text_turn("Una sección."))
+
+    events = await ask(client, me, thread["id"], "¿Cuántas secciones hay?")
+
+    kinds = [(e["tipo"], e.get("texto")) for e in events]
+    writing = kinds.index(("estado", "Redactando la respuesta…"))
+    assert writing < next(i for i, (tipo, _) in enumerate(kinds) if tipo == "texto")
+    assert [e["texto"] for e in events if e["tipo"] == "estado"].count(
+        "Redactando la respuesta…"
+    ) == 1, "only before the call after the tools, not before the first one"
+
+
 async def test_asking_in_someone_elses_chat_is_not_found(
     client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
 ):

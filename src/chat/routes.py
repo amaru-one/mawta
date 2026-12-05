@@ -107,7 +107,13 @@ async def handle_health(_request: Request) -> Response:
 async def handle_list_threads(request: Request) -> Response:
     db, ctx, user = _director(request)
     async with db.chat_tx(ctx) as conn:
-        return write_json(await repo.list_threads(conn, user))
+        threads = await repo.list_threads(conn, user)
+    # Whether each chat has an answer in flight, so a reloaded page waits for it instead of
+    # asking again.
+    chat = chat_of(request)
+    for thread in threads:
+        thread["answering"] = chat.is_answering(thread_key(user, thread["id"]))
+    return write_json(threads)
 
 
 async def handle_create_thread(request: Request) -> Response:
@@ -202,7 +208,9 @@ async def handle_ask(request: Request) -> Response:
     if not question:
         raise AppError(422, "empty_question", "escribe una pregunta")
     chat = chat_of(request)
-    chat.take_slot()
+    # Before the question is saved: a 409 leaves no director message and no row in the bank.
+    key = thread_key(user, thread_id)
+    chat.take_slot(key)
     try:
         async with db.chat_tx(ctx) as conn:
             if await repo.get_thread(conn, user, thread_id) is None:
@@ -213,7 +221,7 @@ async def handle_ask(request: Request) -> Response:
             question_id = await repo.add_director_message(conn, user, thread_id, question)
             school = await repo.school_context(conn)
     except BaseException:
-        chat.release_slot()
+        chat.release_slot(key)
         raise
     events = start_answer(chat, db, ctx, thread_id, question_id, question, school)
     return EventSourceResponse(_watch(events))
@@ -232,8 +240,8 @@ def start_answer(
     question: str,
     school: str | SchoolContext,
 ) -> Events:
-    """Answer in a task of its own, holding the slot the caller took until the answer is saved.
-    The task outlives the request: a cut stream loses nothing."""
+    """Answer in a task of its own, holding the slot (and the chat) the caller took until the
+    answer is saved. The task outlives the request: a cut stream loses nothing."""
     events: Events = asyncio.Queue()
     task = asyncio.create_task(
         _answer(chat, db, ctx, thread_id, question_id, question, school, events),
@@ -390,5 +398,5 @@ async def _answer(
         # Saving failed: the stream ends without `fin`; the question is kept, the UI offers retry.
         log.exception("saving the answer of thread %s failed", thread_id)
     finally:
-        chat.release_slot()
+        chat.release_slot(thread_key(ctx.actor_id, thread_id))
         await events.put(None)

@@ -28,7 +28,7 @@ registered in `src/chat/tools/__init__.py`.
 | What it reads | Its tools run inside `Database.chat_tx`, which enters the role `mawta_chat` with `SET LOCAL ROLE`. That role can read only the `chat_api` views and write only the `chat` schema |
 | Whose chats | Row-level security (`owner_only`) on `chat.threads` and `chat.messages`: each director sees only their own chats, even through the database |
 | How long | `chat_tx` sets `statement_timeout` 15s, `lock_timeout` 2s and `idle_in_transaction_session_timeout` 30s for the transaction only. Nothing carries over to the next transaction on the pooled connection |
-| How much | `CHAT_MAX_CONCURRENT` questions are answered at once, and one more gets 429 `chat_busy`. `CHAT_MAX_MODEL_CALLS` caps the model calls per question. `CHAT_MAX_QUESTIONS_PER_DAY` caps a director's questions per school day (the school's timezone); the next one gets 429 `chat_daily_limit`. 0 = no limit |
+| How much | One question at a time per chat: another one in the same chat while its answer is in flight gets 409 `respuesta_en_curso` and is not saved. `CHAT_MAX_CONCURRENT` questions are answered at once, and one more gets 429 `chat_busy`. `CHAT_MAX_MODEL_CALLS` caps the model calls per question. `CHAT_MAX_QUESTIONS_PER_DAY` caps a director's questions per school day (the school's timezone); the next one gets 429 `chat_daily_limit`. 0 = no limit |
 | Without a model | Without `CHAT_MODEL` (or without the OpenRouter key an `openrouter:` model needs), asking answers 503 `chat_unavailable`. The rest of the chat (listing, renaming, deleting) and the rest of the app keep working |
 
 ## Memory
@@ -45,7 +45,7 @@ All routes are under `/api/v1/chat`.
 | Route | |
 |---|---|
 | `GET /health` | The chat's status (no session needed) |
-| `GET /threads` | The director's chats, most recent first |
+| `GET /threads` | The director's chats, most recent first; `answering` says whether a chat has an answer in flight (a reloaded page waits for it) |
 | `POST /threads` | A new empty chat (201) |
 | `PATCH /threads/{id}` | Renames a chat: `{"title": "..."}`, at most 200 characters |
 | `DELETE /threads/{id}` | Deletes a chat and its checkpoints (204) |
@@ -58,7 +58,7 @@ All routes are under `/api/v1/chat`.
 Someone else's chat answers 404, never 403.
 
 **Protocol v1** (`protocol.py`). Every event carries `"version": 1` and a `tipo`:
-- `estado`: what the chat is doing, for example "Consultando los datos del colegio…";
+- `estado`: what the chat is doing, for example "Consultando los datos del colegio…", or "Redactando la respuesta…" before each model call after a tool round;
 - `texto`: a piece of the answer, in `delta`;
 - `tabla`, `barras`, `barras_apiladas`, `barras_variacion`, `matriz`, `lineas` and `enlace_bloque`:
   blocks from a tool, sent below `texto` only when the model asked to show them (`mostrar_bloque`);
@@ -68,6 +68,11 @@ Someone else's chat answers 404, never 403.
 - `fin`: the last event, with the saved message's `message_id`.
 
 The UI ignores any `tipo` it does not know.
+
+Between events the stream carries an SSE comment (`: ping`) every 15 s, `sse_starlette`'s
+default. The model can stay silent for minutes (a cold local model, a long prompt), so the UI
+counts every chunk, pings included, as a sign that the connection is alive, and only gives up on
+a connection that has been silent for 45 s.
 
 ## Tools
 
