@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from chat.tools import blocks, resolve
 from chat.tools.base import (
+    MAX_MODEL_ROWS,
     MOSTRAR_BLOQUE,
     Args,
     Clarify,
@@ -29,19 +30,25 @@ RULE = (
 VIEWS = ("detalle", "grafico_grado", "grafico_area")
 
 MODEL_ROWS_FORMAT = (
-    "Una fila por alumno, de más a menos competencias en C y, a igual cantidad, con la racha más "
-    "larga primero. Cada competencia va por su código (el nombre está en nombres_competencias); "
-    "«×N» marca una racha de N periodos y sin marca la racha es racha_minima. La racha termina en "
-    "hasta_el_periodo."
+    "Una fila por alumno, listados por grado, sección y apellido: no es un ranking. Si hay más "
+    "alumnos que filas, aquí están los que tienen más competencias en C; los totales cuentan a "
+    "todos. Cada competencia va por su código (el nombre está en nombres_competencias); «×N» marca "
+    "una racha de N periodos y sin marca la racha es racha_minima. La racha termina en "
+    "hasta_el_periodo. Códigos y marcas son solo para tu lectura: la tabla del director y su vista "
+    "completa listan a los alumnos por grado, sección y apellido, con el nombre completo de cada "
+    "competencia, su racha y sus periodos."
 )
 
 
 def compact_student_rows(
     found: list[dict[str, Any]], minimum: int
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    """The compact rows the model reads, one per student, most affected first, and the name of
-    every competency code. The director's table keeps the full detail in grade order: names,
-    streaks and periods repeated in every row made a whole-school answer ~47 KB for the model."""
+    """The compact rows the model reads, one per student, and the name of every competency code.
+    When there are more students than MAX_MODEL_ROWS, the rows that reach the model are those of
+    the students with the most competencies in C (then the longest streak), so a cut list drops
+    the mildest cases; they are still listed by grade, section and surname, never as a ranking.
+    The director's table keeps the full detail in the same order: names, streaks and periods
+    repeated in every row made a whole-school answer ~47 KB for the model."""
     names: dict[str, str] = {}
     students: dict[Any, dict[str, Any]] = {}
     for position, r in enumerate(found):
@@ -59,10 +66,15 @@ def compact_student_rows(
         )
         student["competencias"].append(code if r["streak"] == minimum else f"{code}×{r['streak']}")
         student["racha_max"] = max(student["racha_max"], r["streak"])
-    ordered = sorted(
+    by_severity = sorted(
         students.values(),
         key=lambda s: (-len(s["competencias"]), -s["racha_max"], s["position"]),
     )
+    chosen = {id(s) for s in by_severity[:MAX_MODEL_ROWS]}
+    # Insertion order is found's order: grade, section, surname.
+    ordered = [s for s in students.values() if id(s) in chosen] + [
+        s for s in students.values() if id(s) not in chosen
+    ]
     rows = [
         {
             "alumno": s["alumno"],
