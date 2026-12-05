@@ -203,7 +203,7 @@ def _route(method: str, path: str, handler: Handler) -> Route:
 
 def build_routes() -> list[Route]:
     routes = [
-        _route("GET", "/healthz", auth_routes.handle_healthz),
+        _route("GET", web.HEALTHZ_ROUTE, auth_routes.handle_healthz),
         # Outside any session guard by necessity: there is no session yet.
         _route("POST", "/api/v1/auth/login", auth_routes.handle_login),
         _route("POST", "/api/v1/auth/logout", auth_routes.handle_logout),

@@ -354,6 +354,9 @@ def clear_session_cookie(api: Api, response: Response) -> None:
 # --------------------------------------------------------------------------
 
 
+HEALTHZ_ROUTE = "/healthz"
+
+
 class _ResponseState(TypedDict):
     status: int
     started: bool
@@ -455,7 +458,12 @@ class RequestLogMiddleware:
         }
         if state["status"] >= 500 and scope.get("mawta_error_cause"):
             fields["error"] = scope["mawta_error_cause"]
-        applog.info(self.logger, "request", **fields)
+        # The container healthcheck calls /healthz every 10 s: a passing check is noise at INFO,
+        # a failing one is not.
+        if route == HEALTHZ_ROUTE and state["status"] < 400:
+            applog.debug(self.logger, "request", **fields)
+        else:
+            applog.info(self.logger, "request", **fields)
 
 
 def _route(scope: Scope) -> str:
