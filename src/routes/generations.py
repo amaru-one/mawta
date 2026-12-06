@@ -7,6 +7,8 @@ asserted and there must be enough graded evidence) so the teacher learns at once
 help.
 """
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -41,6 +43,8 @@ from web import (
 )
 
 MAX_CONTEXT_RUNES = 300  # caps the teacher's event/context text; it is prompt input
+MAX_TOPIC_RUNES = 500
+MAX_CONVERSATION_TURNS = 12
 
 
 def to_generation_response(gen: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
@@ -108,16 +112,41 @@ async def handle_create_experience_proposal(request: Request) -> Response:
     class_id = path_uuid(request, "classID")
     raw = await read_json(request)
     term = body_field(raw, "term_id", str)
-    idea = body_field(raw, "idea_text", str).strip()
-    context = body_field(raw, "context_text", str).strip()
+    topic = (body_field(raw, "topic_text", str | None) or body_field(raw, "idea_text", str)).strip()
+    context = (body_field(raw, "context_text", str | None) or "").strip()
     competency_ids = body_field(raw, "competency_ids", list[str])
+    mode = body_field(raw, "mode", str | None) or "proposal"
+    clarification = (body_field(raw, "clarification_text", str | None) or "").strip()
+    current_situation = body_field(raw, "current_situation", str | None)
+    revision_request = (body_field(raw, "revision_request", str | None) or "").strip()
+    conversation = body_field(raw, "conversation", list[dict] | None) or []
+    if mode not in {"conversation", "proposal", "alternative"}:
+        raise AppError(400, "invalid_mode", "el modo de propuesta no es válido")
+    if len(conversation) > MAX_CONVERSATION_TURNS:
+        raise AppError(400, "conversation_too_long", "el diálogo es demasiado largo")
+    for turn in conversation:
+        if (
+            set(turn) != {"speaker", "text"}
+            or turn["speaker"] not in {"docente", "mawta"}
+            or not isinstance(turn["text"], str)
+            or len(turn["text"]) > 1000
+        ):
+            raise AppError(400, "invalid_conversation", "el diálogo no es válido")
     if len(context) > MAX_CONTEXT_RUNES:
         raise AppError(
             400, "context_too_long", "el evento o contexto no puede pasar de 300 caracteres"
         )
     term_id = parse_uuid(term, "invalid term_id")
-    if not idea:
-        raise AppError(400, "missing_idea", "cuéntale a Mawta tu idea en una o dos frases")
+    if not topic:
+        raise AppError(400, "missing_topic", "escribe el tema que quieres trabajar")
+    if len(topic) > MAX_TOPIC_RUNES:
+        raise AppError(400, "topic_too_long", "el tema no puede pasar de 500 caracteres")
+    if mode == "proposal" and len(competency_ids) > 3:
+        raise AppError(400, "too_many_competencies", "elige como máximo tres competencias")
+    if mode == "conversation" and competency_ids:
+        raise AppError(
+            400, "competencies_before_agreement", "primero acuerda la intención de aprendizaje"
+        )
     competencies = [parse_uuid(s, "invalid competency_ids") for s in competency_ids]
     agent_available(request, planning_agent.NAME)
 
@@ -127,11 +156,26 @@ async def handle_create_experience_proposal(request: Request) -> Response:
         # its área.
         await plan_repo.resolve_plan_term(conn, class_id, term_id, datetime.now().date())
         await _check_competencies_of_class(conn, class_id, competencies)
-        payload: dict[str, Any] = {"term_id": str(term_id), "idea_text": idea}
+        payload: dict[str, Any] = {
+            "term_id": str(term_id),
+            "topic_text": topic,
+            "mode": mode,
+        }
         if context:
             payload["context_text"] = context
+        if clarification:
+            payload["clarification_text"] = clarification
+        if conversation:
+            payload["conversation"] = conversation
+        if current_situation is not None:
+            payload["current_situation"] = current_situation
+        if revision_request:
+            payload["revision_request"] = revision_request
         if competencies:
             payload["competency_ids"] = [str(c) for c in competencies]
+        request_hash = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
+        ).hexdigest()[:20]
         gen = await start_generation(
             conn,
             ctx,
@@ -140,7 +184,7 @@ async def handle_create_experience_proposal(request: Request) -> Response:
             kind=planning_agent.KIND_EXPERIENCE,
             class_id=class_id,
             target_key=planning_agent.target_key(
-                planning_agent.KIND_EXPERIENCE, class_id, None, UUID(int=0)
+                planning_agent.KIND_EXPERIENCE, class_id, None, UUID(int=0), request_hash
             ),
             input=payload,
         )
