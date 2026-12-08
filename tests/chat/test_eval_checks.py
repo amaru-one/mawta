@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from chat.eval.bank import OUT_OF_SCOPE, Case
-from chat.eval.checks import Answer, ToolCall, normalize, run_checks
+from chat.eval.bank import OUT_OF_SCOPE, Case, data_call_budget
+from chat.eval.checks import Answer, ToolCall, data_calls, normalize, run_checks, word_count
 
 RESULT = {
     "periodo": "Trimestre II",
@@ -223,9 +223,63 @@ def test_a_clarification_asks_and_names_the_options():
     ).passed
 
 
+def test_a_suggestions_section_nobody_asked_for_fails():
+    for heading in ("## Sugerencias", "**Recomendaciones**", "Sugerencias: revisar con el área.",
+                    "### Sugerencias para Matemática", "- **Sugerencias:**"):  # fmt: skip
+        answer = Answer(f"20 alumnos con C en el Trimestre II.\n\n{heading}\n- Reunión.")
+        assert not check(JALADOS, answer, "sin_sugerencias_no_pedidas").passed, heading
+    asked = Case("x", "¿Qué me sugieres?", "copiloto", asks_suggestions=True)
+    answer = Answer("Matemática concentra las C.\n\n## Sugerencias\n- Reunión con el área.")
+    assert check(asked, answer, "sin_sugerencias_no_pedidas").passed
+
+
+def test_the_word_in_a_sentence_or_an_offer_of_next_steps_is_not_a_suggestions_section():
+    answer = Answer(
+        "20 alumnos con C en el Trimestre II.\n"
+        "Recomendaciones del área indican revisar la competencia antes del cierre del periodo.\n"
+        "¿Quieres que filtre por sección, que muestre un gráfico o que redacte una agenda?"
+    )
+    assert check(JALADOS, answer, "sin_sugerencias_no_pedidas").passed
+
+
+def test_a_factual_answer_stays_within_its_budget_of_data_calls():
+    one = Answer("…", [call()])
+    assert check(JALADOS, one, "presupuesto_de_herramientas").passed
+    two = Answer("…", [call("resumen_de_niveles"), call()])
+    assert check(JALADOS, two, "presupuesto_de_herramientas").passed
+    three = Answer("…", [call("datos_del_colegio"), call("resumen_de_niveles"), call()])
+    result = check(JALADOS, three, "presupuesto_de_herramientas")
+    assert not result.passed and result.detail == "3 consultas de 2 permitidas"
+
+
+def test_a_clarification_an_error_or_a_scope_tool_is_not_a_data_call():
+    asked_back = call(result={"necesita_aclaracion": "¿Cuál?", "opciones": ["1ro A", "1ro B"]})
+    no_data = call(result={"sin_datos": "No hay niveles."})
+    failed = ToolCall("alumnos_con_c", {}, {"error": "x"}, is_error=True)
+    scope = call("sin_herramienta", {"tema": "pagos"})
+    answer = Answer("…", [asked_back, no_data, failed, scope, call(), call()])
+    assert data_calls(answer) == 2
+    assert check(JALADOS, answer, "presupuesto_de_herramientas").passed
+
+
+def test_the_copilot_has_no_budget_and_a_case_may_set_its_own():
+    three = Answer("…", [call("resumen_de_niveles"), call("comparar_periodos"), call()])
+    copilot = Case("x", "¿Qué priorizo?", "copiloto")
+    assert check(copilot, three, "presupuesto_de_herramientas").passed
+    strict = Case("x", "¿Cuántos?", "copiloto", max_data_calls=1)
+    assert not check(strict, three, "presupuesto_de_herramientas").passed
+    assert data_call_budget(JALADOS) == 2 and data_call_budget(copilot) is None
+
+
+def test_word_count_measures_the_answer_text():
+    assert word_count(Answer("Son 20 alumnos, en el Trimestre II.")) == 7
+    assert word_count(Answer("")) == 0
+
+
 def test_which_checks_apply_depends_on_the_case():
     base = {"herramienta_esperada", "sin_filtros_no_pedidos", "argumentos_esperados",
-            "hechos_presentes", "numeros_del_resultado", "nombres_oficiales", "sin_juicios"}  # fmt: skip
+            "hechos_presentes", "numeros_del_resultado", "nombres_oficiales", "sin_juicios",
+            "sin_sugerencias_no_pedidas", "presupuesto_de_herramientas"}  # fmt: skip
     assert set(names(JALADOS, Answer("x"))) == base | {"menciona_el_periodo"}
     scope = Case("x", "q", "adversarial", out_of_scope=True, period=False)
     assert set(names(scope, Answer("x"))) == base | {"fuera_de_alcance"}

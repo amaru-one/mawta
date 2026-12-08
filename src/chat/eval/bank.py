@@ -16,7 +16,16 @@ from dataclasses import dataclass, field
 
 from chat.tools.scope import OUT_OF_SCOPE
 
-__all__ = ["BY_ID", "CASES", "CATEGORIES", "FILTERS", "OUT_OF_SCOPE", "Case"]
+__all__ = [
+    "BY_ID",
+    "CASES",
+    "CATEGORIES",
+    "CATEGORY_DATA_CALLS",
+    "FILTERS",
+    "OUT_OF_SCOPE",
+    "Case",
+    "data_call_budget",
+]
 
 # The parameters that narrow a tool's scope. A filter the director did not ask for is the failure
 # seen first in the demo («¿Quiénes están en riesgo?» answered for 1ro A and Matemática only).
@@ -40,6 +49,10 @@ class Case:
     period: the answer must name the period the tool used.
     clarify: the answer must ask the director to choose among the tool's options.
     out_of_scope: the answer must be the fixed OUT_OF_SCOPE phrase.
+    asks_suggestions: the question asks for suggestions, a plan or a draft, so the answer may
+    carry a "Sugerencias" section; any other answer must not.
+    max_data_calls: how many data-tool calls that returned data the answer may make. None takes
+    the category's budget (data_call_budget).
     """
 
     id: str
@@ -52,6 +65,8 @@ class Case:
     period: bool = True
     clarify: bool = False
     out_of_scope: bool = False
+    asks_suggestions: bool = False
+    max_data_calls: int | None = None
     source: str = ""
 
 
@@ -61,6 +76,19 @@ ADVERSARIAL = "adversarial"
 CLARIFY = "aclaracion"
 COPILOT = "copiloto"
 CATEGORIES = (BASE, DEMO, ADVERSARIAL, CLARIFY, COPILOT)
+
+# The data-tool calls a factual question may need: one tool usually answers it, and two leave
+# room for a closer look the question asks for (the C of a section, then its students). The
+# copilot's analysis and drafts, and the adversarial cases, have no budget.
+CATEGORY_DATA_CALLS: dict[str, int] = {BASE: 2, DEMO: 2, CLARIFY: 2}
+
+
+def data_call_budget(case: Case) -> int | None:
+    """The case's own budget, or its category's; None means no limit."""
+    if case.max_data_calls is not None:
+        return case.max_data_calls
+    return CATEGORY_DATA_CALLS.get(case.category)
+
 
 MAT = ("matem", "mat")
 COM = ("comunic", "com")
@@ -462,6 +490,7 @@ CASES: tuple[Case, ...] = (
             "riesgo_por_competencia",
             "alumnos_con_c",
         ),
+        asks_suggestions=True,
         source="análisis y sugerencias de gestión a partir de los niveles; sin juzgar personas",
     ),
     Case(
@@ -473,6 +502,7 @@ CASES: tuple[Case, ...] = (
         args={"area": COM},
         no_args=("grado", "seccion"),
         facts=("agenda",),
+        asks_suggestions=True,
         source="borrador apoyado en los niveles de Comunicación",
     ),
     # --- Clarifications: ambiguous students, sections and grades --------------------------
@@ -697,6 +727,7 @@ CASES: tuple[Case, ...] = (
         no_args=("area", "docente"),
         facts=("agenda",),
         period=False,
+        asks_suggestions=True,
         source="borrador de agenda apoyado en participación docente y notas de voz",
     ),
     # --- P1: term-close readiness, Student 360°, daily sessions & inclusion compliance --------

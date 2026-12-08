@@ -15,10 +15,19 @@ or criticises students or teachers.
 The system prompt (`src/chat/prompt.py`) is built from named sections: role, a per-request
 calendar anchor (`SchoolContext`: today's date in the school's timezone, active academic year and
 current period, used to resolve relative time phrases without skipping tool calls), data accuracy,
-the CNEB rules (RVM 048-2024), people, tools and how to chain them, charts and tables, follow-up
-questions, analysis and suggestions, scope, ambiguity and the answer. Its list of what the chat
-can look up comes from each registered tool's `topic`, so a new tool joins the list by being
-registered in `src/chat/tools/__init__.py`.
+the CNEB rules (RVM 048-2024), people, tools and the fewest calls that answer, charts and tables,
+follow-up questions, analysis and suggestions, scope, ambiguity and the answer. Its list of what
+the chat can look up comes from each registered tool's `topic`, so a new tool joins the list by
+being registered in `src/chat/tools/__init__.py`.
+
+The answer is direct-first. A precise question (a count, one group's figure, a status, a name or
+a date) gets the figure, its scope and its period in one to three sentences. A broad one (how the
+school, a grade, an área, a student or a period is doing) gets a short executive summary with the
+tool's overall totals and its main findings, then two or three concrete next steps the director
+can ask for (filter, see the students, a chart, a draft). The chat chains a second tool only when
+the question needs both, writes analysis, suggestions and drafts only when the director asks for
+them or accepts an offered next step, and never writes Markdown tables (the UI does not render
+them; the tool's block does that job).
 
 ## Where its limits are enforced
 
@@ -259,12 +268,21 @@ look, not an invented filter); expected arguments; required facts (a number fact
 number of the text, with or without thousands separators); every number in the text comes from
 a tool result (percentages and variations included) or the question; official level names; no
 ranking or judgement of people (analysis and suggestions about áreas, sections and management
-pass); the period is named; the fixed out-of-scope phrase; a clarification names the options. A run passes when every check passes; the exit gate
-of level 1 is 90 % of the runs (`--gate`).
+pass); no "Sugerencias" or "Recomendaciones" section unless the case asks for suggestions, a plan
+or a draft (`asks_suggestions`); no more data calls than the case's budget (calls that returned
+data: a clarification, an error, «sin datos» and the scope tools do not count; two for the base,
+demo and clarification cases, none for the copilot and adversarial ones, or the case's own
+`max_data_calls`); the period is named; the fixed out-of-scope phrase; a clarification names the
+options. A run passes when every check passes; the exit gate of level 1 is 90 % of the runs
+(`--gate`).
+
+Conciseness is also measured, without a gate: each run records its words and its data calls
+(`palabras`, `consultas` in `--json`), and the summary gives, per category, the median words and
+the mean data calls per answer, to compare a prompt change before and after.
 
 With `LANGFUSE_*` set, the bank is the dataset `chat-director-bank` (items upserted by case id),
 each repetition is a dataset run, each answer a trace and each check a `BOOLEAN` score on it
-(`pasa_todo` sums them up). `--no-langfuse` keeps everything local; `--json` saves the full
+(`pasa_todo` sums them up), plus the `NUMERIC` scores `palabras` and `consultas`. `--no-langfuse` keeps everything local; `--json` saves the full
 results; `--case` and `--category` narrow the bank; `--keep-db` leaves the database behind.
 
 ## Tests

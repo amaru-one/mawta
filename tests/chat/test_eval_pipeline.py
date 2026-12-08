@@ -80,6 +80,9 @@ async def test_the_bank_runs_through_the_graph_and_the_checks_judge_each_answer(
     assert re.search(r"test-secciones\s+1/2", text)
     assert re.search(r"fuera_de_alcance\s+1/2", text)
     assert "Total: 2/4" in text and "(50.0 %)" in text
+    assert "Concisión por categoría" in text
+    first = runs[0].as_dict()
+    assert first["palabras"] == 12 and first["consultas"] == 1
     assert runner.pass_rate(runs) == 50.0
     assert '"pass_rate": 50.0' in runner.to_json(runs, "local:fake", "test")
     # Each repetition is its own LangGraph thread: the second run saw no history.

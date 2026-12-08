@@ -35,6 +35,38 @@ def test_build_system_prompt_accepts_school_context_and_keeps_string_compat():
     assert "still call the appropriate tool" in grounded
 
 
+def test_the_prompt_answers_direct_first_and_keeps_its_hard_rules():
+    # One space between words, so a rule is found whatever line it wraps on.
+    prompt = " ".join(build_system_prompt("Colegio Prueba").split())
+    # Direct-first: the fewest tools, a precise answer apart from a broad one, next steps only
+    # where they belong, suggestions only on request, and no Markdown tables.
+    for rule in (
+        "Use the fewest tool calls that answer the question",
+        "Never call a tool to anticipate a detail nobody asked for",
+        "A precise question",
+        "A broad question",
+        "two or three concrete next steps",
+        "Never narrate every field of a tool result",
+        "Never write Markdown tables",
+        "Accepting a next step you offered",
+        'no "Sugerencias" section',
+    ):
+        assert rule in prompt, rule
+    assert "Chain as many tool calls as the question needs" not in prompt
+    # The hard rules of the domain stay as they were.
+    for rule in (
+        "Never estimate or invent one",
+        "Always say which period the data refers to",
+        '"sin nivel", never C',
+        "Never rank, praise or criticise students or teachers",
+        "official result is decided when the school year closes",
+        "call the tool again instead of answering from an earlier result",
+        "pendiente_barrido=true",
+        "never claim hundreds of rows are printed inline",
+    ):
+        assert rule in prompt, rule
+
+
 async def test_repo_school_context_reads_school_timezone_and_active_year(databases: Databases):
     db = Database(databases.app_url, pool_size=1)
     try:

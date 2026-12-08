@@ -88,8 +88,8 @@ TOOL = Tool(
         'the tool gives them. A competency with no level is "sin nivel", never C, and the result '
         "lists those. Defaults to the last period with levels, because levels are asserted when "
         "a period closes. Use it for how a grade, a section or an área is doing, to compare "
-        "groups within a period, or as the first step before looking into the students of a "
-        "group (alumnos_con_c, riesgo_por_competencia). To see how something changed between "
+        "groups within a period, and, when the director also asks who the students are, before "
+        "alumnos_con_c or riesgo_por_competencia. To see how something changed between "
         "periods, use comparar_periodos."
     ),
     status="Contando los niveles de logro…",

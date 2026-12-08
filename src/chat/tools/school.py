@@ -116,8 +116,10 @@ TOOL = Tool(
         "and status (which one is current, and which already have achievement levels), its "
         "grades and sections with their tutor, shift and number of students, and the teacher "
         "of each class. Use it for questions about how the school is organised, what period "
-        "it is, or who teaches or tutors a group, and to find the period names or the teachers "
-        "of an área before another step (a meeting with the teachers of an área, for example)."
+        "it is, or who teaches or tutors a group, and to find the teachers of an área when a "
+        "task needs them (a meeting with the teachers of an área, for example). Not needed "
+        "before another tool just to learn the period: every data tool picks its period and "
+        "names it."
     ),
     status="Consultando los datos del colegio…",
     params={"mostrar_bloque": MOSTRAR_BLOQUE},

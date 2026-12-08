@@ -3,7 +3,17 @@ and parameters."""
 
 from collections import Counter
 
-from chat.eval.bank import ADVERSARIAL, BASE, CASES, CLARIFY, COPILOT, DEMO, FILTERS, Case
+from chat.eval.bank import (
+    ADVERSARIAL,
+    BASE,
+    CASES,
+    CLARIFY,
+    COPILOT,
+    DEMO,
+    FILTERS,
+    Case,
+    data_call_budget,
+)
 from chat.tools import DATA_TOOLS, REGISTRY
 
 
@@ -49,6 +59,17 @@ def test_every_data_tool_is_covered_by_at_least_one_case():
     covered = {tool for case in CASES for tool in case.tools if tool is not None}
     missing = DATA_TOOLS - covered
     assert not missing, f"data tools missing from eval bank: {sorted(missing)}"
+
+
+def test_only_the_copilot_asks_for_suggestions_and_budgets_are_positive():
+    asking = {c.id for c in CASES if c.asks_suggestions}
+    assert {"sug-prioridades", "borrador-agenda-com", "cop-seguimiento-docente"} <= asking
+    assert all(c.category == COPILOT for c in CASES if c.asks_suggestions)
+    assert all(c.max_data_calls is None or c.max_data_calls >= 1 for c in CASES)
+    # Every factual case has a budget; the copilot and the adversarial ones have none.
+    for case in CASES:
+        budget = data_call_budget(case)
+        assert (budget is not None) == (case.category in (BASE, DEMO, CLARIFY)), case.id
 
 
 def test_a_case_is_frozen_data():

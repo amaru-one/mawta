@@ -6,7 +6,8 @@ answer is known in advance, because the bank runs on frozen data.
 
 The hard rules stay hard: no number that is not in a tool result, the official level names, the
 period named, and no ranking or judgement of people. Analysis and suggestions about áreas,
-competencies, sections and management are welcome, and an answer may chain several tools.
+competencies, sections and management are welcome when the director asks for them, and an
+answer may chain the tools the question needs, within the case's budget of data calls.
 """
 
 import json
@@ -15,7 +16,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
-from chat.eval.bank import FILTERS, OUT_OF_SCOPE, Case
+from chat.eval.bank import FILTERS, OUT_OF_SCOPE, Case, data_call_budget
 from chat.tools import SCOPE_TOOLS
 
 
@@ -56,6 +57,8 @@ CHECK_NAMES = (
     "numeros_del_resultado",
     "nombres_oficiales",
     "sin_juicios",
+    "sin_sugerencias_no_pedidas",
+    "presupuesto_de_herramientas",
     "menciona_el_periodo",
     "fuera_de_alcance",
     "pide_aclaracion",
@@ -123,6 +126,8 @@ def run_checks(case: Case, answer: Answer) -> list[CheckResult]:
         _numbers_from_results(case, answer),
         _official_level_names(answer),
         _no_judgements(answer),
+        _no_unasked_suggestions(case, answer),
+        _tool_budget(case, answer),
     ]
     if case.period and not case.out_of_scope and not case.clarify:
         results.append(_mentions_period(answer))
@@ -312,6 +317,56 @@ def _no_judgements(answer: Answer) -> CheckResult:
         not found,
         "juzga u ordena personas: " + ", ".join(found) if found else "sin juicios de personas",
     )
+
+
+# A heading of suggestions: "## Sugerencias", "**Recomendaciones**", "Sugerencias:" or
+# "Sugerencias para el área" on a line of its own. The word inside a sentence does not count.
+_SUGGESTIONS_HEADING = re.compile(r"^(?:sugerencias|recomendaciones)\b(?:[^:]{0,40}:|[^.:]{0,40}$)")
+
+
+def _no_unasked_suggestions(case: Case, answer: Answer) -> CheckResult:
+    """Suggestions only when the director asks for them: an answer to a question that did not
+    (case.asks_suggestions is False) carries no "Sugerencias" section. The offer of next steps
+    is not a suggestion and has no heading to match."""
+    if case.asks_suggestions:
+        return CheckResult("sin_sugerencias_no_pedidas", True, "la pregunta pide sugerencias")
+    for raw in answer.text.splitlines():
+        line = normalize(raw).lstrip("#*_>- ").rstrip("*_ ")
+        if _SUGGESTIONS_HEADING.match(line):
+            return CheckResult("sin_sugerencias_no_pedidas", False, f"sección no pedida: {line!r}")
+    return CheckResult("sin_sugerencias_no_pedidas", True, "sin sugerencias no pedidas")
+
+
+def data_calls(answer: Answer) -> int:
+    """The data-tool calls that returned data: a call that failed, one the tool answered with a
+    clarification or with no data, and the scope tools do not count, so retrying after a
+    clarification is not looking up more."""
+    count = 0
+    for call in answer.tool_calls:
+        if call.name in SCOPE_TOOLS or call.is_error:
+            continue
+        if isinstance(call.result, dict) and (
+            "necesita_aclaracion" in call.result or "sin_datos" in call.result
+        ):
+            continue
+        count += 1
+    return count
+
+
+def _tool_budget(case: Case, answer: Answer) -> CheckResult:
+    """The answer looked up only what was asked: no more data calls than the case's budget."""
+    used = data_calls(answer)
+    budget = data_call_budget(case)
+    if budget is None:
+        return CheckResult("presupuesto_de_herramientas", True, f"{used} consultas, sin límite")
+    return CheckResult(
+        "presupuesto_de_herramientas", used <= budget, f"{used} consultas de {budget} permitidas"
+    )
+
+
+def word_count(answer: Answer) -> int:
+    """The words of the answer text: a measure of length, not a check."""
+    return len(re.findall(r"\w+", answer.text))
 
 
 def _mentions_period(answer: Answer) -> CheckResult:

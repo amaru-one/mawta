@@ -17,6 +17,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import median
 from typing import Any
 
 import psycopg
@@ -29,7 +30,16 @@ from sqlalchemy.engine import make_url
 import curriculum
 from chat import repo
 from chat.eval.bank import Case
-from chat.eval.checks import Answer, CheckResult, ToolCall, failures, passed, run_checks
+from chat.eval.checks import (
+    Answer,
+    CheckResult,
+    ToolCall,
+    data_calls,
+    failures,
+    passed,
+    run_checks,
+    word_count,
+)
 from chat.llm import LLM
 from chat.prompt import SchoolContext, build_system_prompt, calendar_anchor
 from chat.service import ChatService
@@ -124,6 +134,14 @@ class CaseRun:
     def failures(self) -> list[str]:
         return failures(self.checks)
 
+    @property
+    def words(self) -> int:
+        return word_count(self.answer)
+
+    @property
+    def data_calls(self) -> int:
+        return data_calls(self.answer)
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "case": self.case.id,
@@ -135,6 +153,8 @@ class CaseRun:
                 {"name": c.name, "passed": c.passed, "detail": c.detail} for c in self.checks
             ],
             "latency_ms": self.latency_ms,
+            "palabras": self.words,
+            "consultas": self.data_calls,
             "trace_id": self.trace_id,
             "answer": self.answer.text,
             "tool_calls": [
@@ -254,6 +274,10 @@ def record(client: Any, run_name: str, run: CaseRun, metadata: dict[str, str]) -
             data_type="BOOLEAN",
             comment=check.detail,
         )
+    for name, value in (("palabras", run.words), ("consultas", run.data_calls)):
+        client.create_score(
+            name=name, value=float(value), trace_id=run.trace_id, data_type="NUMERIC"
+        )
     client.create_score(
         name="pasa_todo",
         value=1.0 if run.passed else 0.0,
@@ -364,6 +388,11 @@ def summary(runs: Sequence[CaseRun]) -> str:
         by_cat.setdefault(run.case.category, []).append(run)
     for category, cat_runs in by_cat.items():
         lines.append(f"  {category:28} {pass_rate(cat_runs):5.1f} %")
+    lines.append("Concisión por categoría (mediana de palabras, consultas por respuesta):")
+    for category, cat_runs in by_cat.items():
+        words = median(r.words for r in cat_runs)
+        calls = sum(r.data_calls for r in cat_runs) / len(cat_runs)
+        lines.append(f"  {category:28} {words:6.0f} palabras  {calls:4.1f} consultas")
     lines.append(
         f"Total: {sum(r.passed for r in runs)}/{len(runs)} corridas pasan todas las "
         f"comprobaciones ({pass_rate(runs):.1f} %)"
