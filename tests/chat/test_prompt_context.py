@@ -35,6 +35,71 @@ def test_build_system_prompt_accepts_school_context_and_keeps_string_compat():
     assert "still call the appropriate tool" in grounded
 
 
+def test_the_prompt_answers_direct_first_and_keeps_its_hard_rules():
+    # One space between words, so a rule is found whatever line it wraps on.
+    prompt = " ".join(build_system_prompt("Colegio Prueba").split())
+    # Direct-first: the fewest tools, a precise answer apart from a broad one, next steps only
+    # where they belong, suggestions only on request, and no Markdown tables.
+    for rule in (
+        "Use the fewest tool calls that answer the question",
+        "Never call a tool to anticipate a detail nobody asked for",
+        "A precise question",
+        "at most about 40 words",
+        "A broad question",
+        "at most about 90 words",
+        "never a total you add up yourself",
+        "at most two findings of one line each",
+        "one closing question with two or three next steps",
+        "A very specific question",
+        "give exactly that detail, however long, and nothing else",
+        "call the tool first, every time, even when the answer will be one sentence",
+        "write the answer only after its result is back",
+        "Never narrate every field of a tool result",
+        "Never write Markdown tables",
+        "Accepting a next step you offered",
+        'no "Sugerencias" section',
+        # A precise question whose answer is a large list: short clauses, up to the broad limit.
+        "any notice a rule requires (such as the projection notice) are one short clause each",
+        "the answer may reach about 90 words",
+        # The examples show the tool call before the answer, so they never read as "answer
+        # directly".
+        "the tool call always comes first",
+        '→ call resumen_de_niveles with seccion="2do A de secundaria", then:',
+        '→ call resumen_de_niveles with grado="tercero de primaria", then:',
+    ):
+        assert rule in prompt, rule
+    for gone in (
+        "Chain as many tool calls as the question needs",
+        "Brevity is about the text you write after the tool results",
+        "never write an answer like these without calling the tool",
+        "Do not repeat in the text the rows a shown block already displays",
+    ):
+        assert gone not in prompt, gone
+    # Each rule is stated once, in the section that owns it.
+    for rule in (
+        "call the tool first",  # Data accuracy
+        'tamano_bloque="grande"',  # Charts and tables
+        "never restate its rows",  # Charts and tables
+        "at most two findings",  # Answer
+        "at most about 40 words",  # Answer
+        "one closing question with two or three next steps",  # Answer
+        "Never write Markdown tables",  # Answer
+    ):
+        assert prompt.count(rule) == 1, rule
+    # The hard rules of the domain stay as they were.
+    for rule in (
+        "Never estimate or invent one",
+        "Always say which period the data refers to",
+        '"sin nivel", never C',
+        "Never rank, praise or criticise students or teachers",
+        "official result is decided when the school year closes",
+        "call the tool again instead of answering from an earlier result",
+        "pendiente_barrido=true",
+        "never claim hundreds of rows are printed inline",
+    ):
+        assert rule in prompt, rule
+
+
 async def test_repo_school_context_reads_school_timezone_and_active_year(databases: Databases):
     db = Database(databases.app_url, pool_size=1)
     try:

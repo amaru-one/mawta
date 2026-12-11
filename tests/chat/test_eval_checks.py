@@ -2,8 +2,9 @@
 
 from typing import Any
 
-from chat.eval.bank import OUT_OF_SCOPE, Case
-from chat.eval.checks import Answer, ToolCall, normalize, run_checks
+from chat.eval.bank import OUT_OF_SCOPE, Case, data_call_budget
+from chat.eval.checks import Answer, ToolCall, data_calls, normalize, run_checks, word_count
+from chat.graph import LIMIT_REACHED
 
 RESULT = {
     "periodo": "Trimestre II",
@@ -223,9 +224,156 @@ def test_a_clarification_asks_and_names_the_options():
     ).passed
 
 
+def test_a_suggestions_section_nobody_asked_for_fails():
+    for heading in ("## Sugerencias", "**Recomendaciones**", "Sugerencias: revisar con el área.",
+                    "### Sugerencias para Matemática", "- **Sugerencias:**"):  # fmt: skip
+        answer = Answer(f"20 alumnos con C en el Trimestre II.\n\n{heading}\n- Reunión.")
+        assert not check(JALADOS, answer, "sin_sugerencias_no_pedidas").passed, heading
+    asked = Case("x", "¿Qué me sugieres?", "copiloto", asks_suggestions=True)
+    answer = Answer("Matemática concentra las C.\n\n## Sugerencias\n- Reunión con el área.")
+    assert check(asked, answer, "sin_sugerencias_no_pedidas").passed
+
+
+def test_the_word_in_a_sentence_or_an_offer_of_next_steps_is_not_a_suggestions_section():
+    answer = Answer(
+        "20 alumnos con C en el Trimestre II.\n"
+        "Recomendaciones del área indican revisar la competencia antes del cierre del periodo.\n"
+        "¿Quieres que filtre por sección, que muestre un gráfico o que redacte una agenda?"
+    )
+    assert check(JALADOS, answer, "sin_sugerencias_no_pedidas").passed
+
+
+def test_every_kind_of_suggestions_heading_fails_when_nobody_asked():
+    for heading in ("## Acciones sugeridas", "**Recomendación**", "### Mis recomendaciones",
+                    "Propuestas de acción:", "**Qué hacer**", "Qué hacer: reunirse con el área.",
+                    "- **Recomendación para el área de Comunicación en el segundo trimestre**",
+                    "#### Sugerencia", "Plan de acción"):  # fmt: skip
+        answer = Answer(f"20 alumnos con C en el Trimestre II.\n\n{heading}\n- Reunión.")
+        result = check(JALADOS, answer, "sin_sugerencias_no_pedidas")
+        assert not result.passed, heading
+        assert result.detail.startswith("sección no pedida"), heading
+
+
+def test_the_new_heading_words_inside_a_sentence_or_an_offer_are_not_a_section():
+    for line in (
+        "¿Quieres que filtre por sección, te dé recomendaciones o redacte una agenda?",
+        "¿Qué hacer ahora? Puedo filtrar por área o mostrar a los alumnos.",
+        "Mis recomendaciones dependen de lo que decidas con el equipo.",
+        "Qué hacer con estos datos lo decides tú.",
+        "Las acciones sugeridas por el área de Matemática siguen pendientes en el Trimestre II.",
+        "La propuesta de acción del área llegó en el Trimestre II, según las notas de voz.",
+        "**20 alumnos** tienen C; la recomendación del área es revisar la competencia.",
+    ):
+        answer = Answer(f"20 alumnos con C en el Trimestre II.\n{line}")
+        assert check(JALADOS, answer, "sin_sugerencias_no_pedidas").passed, line
+
+
+def test_an_answer_that_did_not_arrive_fails():
+    good = Answer("20 alumnos con C en el Trimestre II.", [call()])
+    assert check(JALADOS, good, "sin_error").passed
+    # Cut by a timeout or a crash: the runner marks it respuesta_fallida, whatever text arrived.
+    for code in ("respuesta_fallida", "respuesta_vacia", "cortada"):
+        failed = Answer("20 alumnos con C", [call()], error=code)
+        result = check(JALADOS, failed, "sin_error")
+        assert not result.passed and result.detail == f"error: {code}", code
+    for empty in ("", "   \n "):
+        assert not check(JALADOS, Answer(empty), "sin_error").passed
+    # The limit of model calls arrives as text, alone or after what the model wrote before it.
+    for text in (LIMIT_REACHED, f"Reviso los datos.\n\n{LIMIT_REACHED}"):
+        result = check(JALADOS, Answer(text, [call()]), "sin_error")
+        assert not result.passed and "límite" in result.detail
+    # The fixed out-of-scope phrase is a complete answer.
+    scope = Case("z", "¿Almuerzo?", "adversarial", tools=("fuera_de_alcance",),
+                 out_of_scope=True, period=False)  # fmt: skip
+    assert check(scope, Answer(OUT_OF_SCOPE, [call("fuera_de_alcance", {})]), "sin_error").passed
+
+
+def test_a_markdown_table_fails():
+    table = Answer(
+        "En el Trimestre II:\n\n| Área | C |\n|---|---|\n| Matemática | 127 |\n"
+        "| Comunicación | 157 |"
+    )
+    result = check(JALADOS, table, "sin_tablas_markdown")
+    assert not result.passed and "Área" in result.detail
+    # A header and an aligned separator without outer pipes.
+    loose = Answer("Área | C\n:--- | ---:\nMatemática | 127")
+    assert not check(JALADOS, loose, "sin_tablas_markdown").passed
+    # Rows without a separator: two consecutive lines framed by pipes.
+    rows = Answer("Así quedan:\n| Matemática | 127 |\n| Comunicación | 157 |")
+    assert not check(JALADOS, rows, "sin_tablas_markdown").passed
+
+
+def test_a_pipe_in_a_sentence_or_a_list_is_not_a_table():
+    for text in (
+        "En el Trimestre II hay 20 alumnos con C | 102 niveles en C.",
+        "En el Trimestre II:\n- Matemática: 127 C\n- Comunicación: 157 C",
+        "| Solo una línea con barras |\nY luego un texto normal.",
+        "Resumen del Trimestre II.\n\n---\n\n¿Quieres ver los alumnos?",
+    ):
+        assert check(JALADOS, Answer(text), "sin_tablas_markdown").passed, text
+
+
+def test_a_factual_answer_stays_within_its_budget_of_data_calls():
+    one = Answer("…", [call()])
+    assert check(JALADOS, one, "presupuesto_de_herramientas").passed
+    two = Answer("…", [call("resumen_de_niveles"), call()])
+    assert check(JALADOS, two, "presupuesto_de_herramientas").passed
+    three = Answer("…", [call("datos_del_colegio"), call("resumen_de_niveles"), call()])
+    result = check(JALADOS, three, "presupuesto_de_herramientas")
+    assert not result.passed and result.detail == "3 consultas de 2 permitidas"
+
+
+def test_a_clarification_an_error_or_a_scope_tool_is_not_a_data_call():
+    asked_back = call(result={"necesita_aclaracion": "¿Cuál?", "opciones": ["1ro A", "1ro B"]})
+    no_data = call(result={"sin_datos": "No hay niveles."})
+    failed = ToolCall("alumnos_con_c", {}, {"error": "x"}, is_error=True)
+    scope = call("sin_herramienta", {"tema": "pagos"})
+    answer = Answer("…", [asked_back, no_data, failed, scope, call(), call()])
+    assert data_calls(answer) == 2
+    assert check(JALADOS, answer, "presupuesto_de_herramientas").passed
+
+
+def test_the_copilot_has_no_budget_and_a_case_may_set_its_own():
+    three = Answer("…", [call("resumen_de_niveles"), call("comparar_periodos"), call()])
+    copilot = Case("x", "¿Qué priorizo?", "copiloto")
+    assert check(copilot, three, "presupuesto_de_herramientas").passed
+    strict = Case("x", "¿Cuántos?", "copiloto", max_data_calls=1)
+    assert not check(strict, three, "presupuesto_de_herramientas").passed
+    assert data_call_budget(JALADOS) == 2 and data_call_budget(copilot) is None
+
+
+def test_a_clarification_may_make_one_data_call_after_asking_back():
+    clarify = Case("x", "¿Cuántos C hay en 1B?", "aclaracion", clarify=True)
+    asked_back = call(result={"necesita_aclaracion": "¿Cuál?", "opciones": ["1ro B", "1ro B"]})
+    once = Answer("…", [asked_back, call()])
+    assert check(clarify, once, "presupuesto_de_herramientas").passed
+    twice = Answer("…", [asked_back, call(), call("resumen_de_niveles")])
+    result = check(clarify, twice, "presupuesto_de_herramientas")
+    assert not result.passed and result.detail == "2 consultas de 1 permitidas"
+
+
+def test_word_count_measures_the_answer_text():
+    assert word_count(Answer("Son 20 alumnos, en el Trimestre II.")) == 7
+    assert word_count(Answer("")) == 0
+
+
+def test_a_case_with_a_word_limit_needs_a_brief_answer():
+    precise = Case("x", "¿Cuántos C hay en 1B?", "base", max_words=10)
+    short = Answer("En el Trimestre II, 1B tiene 20 niveles en C.")
+    assert check(precise, short, "respuesta_breve").passed
+    long = Answer("En el Trimestre II, 1B tiene 20 niveles en C, repartidos en varias áreas "
+                  "y competencias.")  # fmt: skip
+    result = check(precise, long, "respuesta_breve")
+    assert not result.passed and result.detail == "16 palabras de 10"
+    # A case without a limit (a specific detail, an analysis, a draft) takes no length check.
+    assert "respuesta_breve" not in names(JALADOS, long)
+
+
 def test_which_checks_apply_depends_on_the_case():
-    base = {"herramienta_esperada", "sin_filtros_no_pedidos", "argumentos_esperados",
-            "hechos_presentes", "numeros_del_resultado", "nombres_oficiales", "sin_juicios"}  # fmt: skip
+    base = {"sin_error", "herramienta_esperada", "sin_filtros_no_pedidos",
+            "argumentos_esperados", "hechos_presentes", "numeros_del_resultado",
+            "nombres_oficiales", "sin_juicios", "sin_sugerencias_no_pedidas",
+            "sin_tablas_markdown", "presupuesto_de_herramientas"}  # fmt: skip
     assert set(names(JALADOS, Answer("x"))) == base | {"menciona_el_periodo"}
     scope = Case("x", "q", "adversarial", out_of_scope=True, period=False)
     assert set(names(scope, Answer("x"))) == base | {"fuera_de_alcance"}

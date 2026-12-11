@@ -109,9 +109,9 @@ TOOL = Tool(
         "many C they have and in which áreas and competencies. A competency with no level is "
         "never counted as C. Listed by section and surname, never ranked. Defaults to the last "
         'period with levels. Use it for "jalados", "desaprobados", "en inicio" or "con C", '
-        "and to look into the students behind a group that stood out in resumen_de_niveles or "
-        "comparar_periodos (by grade, section or área); it also gives the students per stage "
-        "and per section."
+        "and, when the director asks who is behind a group that stood out in resumen_de_niveles "
+        "or comparar_periodos, to list them (by grade, section or área); it also gives the "
+        "students per stage and per section."
     ),
     status="Buscando alumnos con C…",
     params={
