@@ -282,7 +282,12 @@ look, not an invented filter); expected arguments, on the last call to the expec
 section sent inside `grado` with no `seccion`, such as "1B de secundaria", counts as that
 section, the way the tools read it); required facts (a number fact is a whole
 number of the text, with or without thousands separators); every number in the text comes from
-a tool result (percentages and variations included) or the question; official level names; no
+a tool result (percentages and variations included) or the question, except the numbers that
+only format a draft: the number of a list marker at the start of a line ("1.", "2)", also after
+a Markdown heading or bold mark; the rest of the line is checked), a clock time ("10:00 h", never
+data: no tool returns a time of day), and a duration ("15 min", "20 minutos", "1 h") unless a
+result of the answer carries durations (`notas_de_voz_docentes` returns minutes and seconds, so
+there a rounded "2,733 minutos" still fails); official level names; no
 ranking or judgement of people (analysis and suggestions about áreas, sections and management
 pass); no heading of suggestions ("Sugerencias", "Recomendaciones", "Acciones sugeridas",
 "Propuestas de acción", "Qué hacer"…) unless the case asks for suggestions, a plan or a draft

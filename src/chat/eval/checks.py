@@ -310,23 +310,44 @@ def _facts(case: Case, answer: Answer) -> CheckResult:
     )
 
 
+# Numbers that format a draft rather than state school data. A list marker at the start of a line,
+# after an optional Markdown heading or bold mark: "1. ", "2) ", "### 3. ", "**4. ". Only the
+# marker's own number counts as formatting; the rest of the line is checked.
+_LIST_MARKER = re.compile(r"(?m)^(\s*(?:#{1,6}\s+)?(?:[*_]{1,2})?)\d+[.)](?=\s)")
+# A clock time: "10:00", "9:30 h". No tool returns a time of day, only dates.
+_CLOCK_TIME = re.compile(r"(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])(?:\s*h\b)?")
+# A duration: "15 min", "20 minutos", "1 h", "2 horas", "30 seg".
+_DURATION = re.compile(
+    r"(?<![\w.,])\d+(?:[.,]\d+)?\s*(?:min(?:s|utos?)?|h|horas?|seg(?:undos?)?)\b", re.IGNORECASE
+)
+# A result key that carries a duration ("duracion_total_min", "duracion_seg" of the voice notes).
+# Then a duration in the text may be a school figure, and it is checked like any other number.
+_DURATION_KEY = re.compile(
+    r'"[^"]*(?:duracion|minutos|segundos|horas)[^"]*"\s*:|"[^"]*_(?:min|seg)"\s*:'
+)
+
+
 def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
     """Every number in the text came from a tool result (of this answer or an earlier one of the
     thread), the question or the case's facts: the model copies figures, percentages and
-    variations, it never computes them."""
+    variations, it never computes them. The numbers that only format a draft do not count: the
+    number of a list marker, a clock time, and a duration ("15 min") when no result carries
+    durations."""
     allowed: set[str] = set()
-    sources = [
+    results = [
         json.dumps(c.result, ensure_ascii=False, default=str)
         for c in [*answer.earlier_calls, *answer.tool_calls]
     ]
-    sources.append(case.question)
-    sources.extend(case.facts)
+    sources = [*results, case.question, *case.facts]
     if answer.context:
         sources.append(answer.context)
     for source in sources:
         allowed.update(_canonical(n) for n in _NUMBER.findall(source))
+    text = _CLOCK_TIME.sub(" ", _LIST_MARKER.sub(r"\1", _ungroup(answer.text)))
+    if not any(_DURATION_KEY.search(r) for r in results):
+        text = _DURATION.sub(" ", text)
     invented = sorted(
-        {n for n in _NUMBER.findall(_ungroup(answer.text)) if _canonical(n) not in allowed},
+        {n for n in _NUMBER.findall(text) if _canonical(n) not in allowed},
         key=lambda n: (len(n), n),
     )
     return CheckResult(
