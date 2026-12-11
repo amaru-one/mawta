@@ -54,7 +54,7 @@ class Case:
     asks_suggestions: the question asks for suggestions, a plan or a draft, so the answer may
     carry a "Sugerencias" section; any other answer must not.
     max_data_calls: how many data-tool calls that returned data the answer may make. None takes
-    the category's budget (data_call_budget).
+    the category's budget (data_call_budget). A precise question sets 1.
     max_words: the most words the answer text may have (PRECISE_WORDS for a precise question,
     BROAD_WORDS for a broad one). None: no limit, as for a question that asks for a specific
     detail, a list of names, an analysis or a draft.
@@ -84,9 +84,12 @@ COPILOT = "copiloto"
 CATEGORIES = (BASE, DEMO, ADVERSARIAL, CLARIFY, COPILOT)
 
 # The data-tool calls a factual question may need: one tool usually answers it, and two leave
-# room for a closer look the question asks for (the C of a section, then its students). The
-# copilot's analysis and drafts, and the adversarial cases, have no budget.
-CATEGORY_DATA_CALLS: dict[str, int] = {BASE: 2, DEMO: 2, CLARIFY: 2}
+# room for a closer look the question asks for (the C of a section, then its students). A
+# clarification needs one at most: the tool's answer asking which student or section does not
+# count (data_calls), and the chat must ask the director instead of guessing and looking up more.
+# A precise question (max_words=PRECISE_WORDS) sets its own budget of one: one figure, one call.
+# The copilot's analysis and drafts, and the adversarial cases, have no budget.
+CATEGORY_DATA_CALLS: dict[str, int] = {BASE: 2, DEMO: 2, CLARIFY: 1}
 
 # The prompt's length targets ("at most about 40 / 90 words"), with a margin of a few words for
 # the period's name and the closing question.
@@ -127,6 +130,7 @@ CASES: tuple[Case, ...] = (
         facts=("Trimestre III", "18 de diciembre"),
         period=False,
         max_words=PRECISE_WORDS,
+        max_data_calls=1,
         source="chat_api.terms: T-III activo, 2026-08-31 a 2026-12-18",
     ),
     Case(
@@ -137,6 +141,7 @@ CASES: tuple[Case, ...] = (
         facts=("Gonzalo Saavedra",),
         period=False,
         max_words=PRECISE_WORDS,
+        max_data_calls=1,
         source="datos_del_colegio: tutor de 1ro A de secundaria (el de 1ro A de primaria es "
         "Gabriel Villanueva)",
     ),
@@ -148,6 +153,7 @@ CASES: tuple[Case, ...] = (
         facts=("Rafaela Cárdenas",),
         period=False,
         max_words=PRECISE_WORDS,
+        max_data_calls=1,
         source="chat_api.classes: Matemática de 1ro B de primaria, la tutora (en 1ro B de "
         "secundaria la dicta Jeffrey Orihuela)",
     ),
@@ -203,6 +209,7 @@ CASES: tuple[Case, ...] = (
         no_args=("area",),
         facts=("56",),
         max_words=PRECISE_WORDS,
+        max_data_calls=1,
         source="alumnos_con_c T-II, 1ro B de secundaria: 10 alumnos, 56 C (1ro B de primaria: "
         "10 alumnos, 42 C)",
     ),
@@ -256,7 +263,11 @@ CASES: tuple[Case, ...] = (
         tools=("proyeccion_de_promocion",),
         no_args=("grado", "seccion"),
         facts=("57",),
-        max_words=PRECISE_WORDS,
+        # A count, but the prompt makes it carry the figure, the period, "solo secundaria", the
+        # notice that it is a projection and the closing question of a large list: that does not
+        # fit in PRECISE_WORDS. It is still one figure from one call, so its budget stays 1.
+        max_words=BROAD_WORDS,
+        max_data_calls=1,
         source="proyeccion_de_promocion con T-II, todo el colegio: 57 irían a recuperación "
         "(solo secundaria)",
     ),
@@ -291,6 +302,7 @@ CASES: tuple[Case, ...] = (
         no_args=("area",),
         facts=("49",),
         max_words=PRECISE_WORDS,
+        max_data_calls=1,
         source="alumnos_con_c T-II, 3ro B de primaria: 10 alumnos, 49 C",
     ),
     Case(
@@ -327,6 +339,64 @@ CASES: tuple[Case, ...] = (
         max_words=BROAD_WORDS,
         source="historial_del_alumno Kiara Benites Quintana (5to A de secundaria): C por periodo "
         "T-I 17, T-II 14",
+    ),
+    # --- Very specific questions: a breakdown, a list or a detail is given whole ------------
+    # No word limit: the facts are every item the director asked for, so a brief answer that
+    # drops some of them fails.
+    Case(
+        "base-detalle-areas-1a",
+        "Dame el detalle por área de 1ro A de secundaria en el T-II",
+        BASE,
+        tools=("resumen_de_niveles",),
+        args={"seccion": ("1ro a", "1a", "a")},
+        no_args=("area",),
+        facts=(
+            "Matemática",
+            "Comunicación",
+            "Ciencia y Tecnolog|CyT",
+            "Inglés",
+            "Ciencias Sociales|CCSS",
+            "Desarrollo Personal|DPCC",
+            "Física",
+            "Arte y Cultura",
+            "Religi",
+            "para el Trabajo",
+        ),
+        source="resumen_de_niveles T-II, 1ro A de secundaria, por área: 10 áreas (Matemática, "
+        "Comunicación, Ciencia y Tecnología, Inglés, Ciencias Sociales, Desarrollo Personal, "
+        "Ciudadanía y Cívica, Educación Física, Arte y Cultura, Educación Religiosa, Educación "
+        "para el Trabajo), C = 57; las mismas 10 áreas de 1S-A en PERFILES.md (Docentes y tutores)",
+    ),
+    Case(
+        "base-competencias-mat",
+        "¿Cómo le fue a cada competencia de Matemática en el T-II?",
+        BASE,
+        tools=("resumen_de_niveles",),
+        args={"area": MAT},
+        no_args=("grado", "seccion"),
+        # "de cantidad", not "cantidad": "la mayor cantidad de C" names no competency.
+        facts=(
+            "MAT-C1|de cantidad",
+            "MAT-C2|regularidad",
+            "MAT-C3|movimiento",
+            "MAT-C4|gestion de datos",
+        ),  # fmt: skip
+        source="resumen_de_niveles T-II, Matemática, por competencia, todo el colegio: MAT-C1 "
+        "cantidad (C 20), MAT-C2 regularidad, equivalencia y cambio (C 19), MAT-C3 forma, "
+        "movimiento y localización (C 44), MAT-C4 gestión de datos e incertidumbre (C 44); los "
+        "cuatro códigos y temas también en build.py de mawta-demo",
+    ),
+    Case(
+        "base-c-mat-1b-lista",
+        "¿Qué alumnos de 1ro B de secundaria tienen C en matemática?",
+        BASE,
+        tools=("alumnos_con_c",),
+        args={"seccion": ("1ro b", "1b", "b"), "area": MAT},
+        facts=("Lizbeth Ccahuana", "Paula Galindo", "Jhon Lazo", "Brayan Yauri"),
+        source="alumnos_con_c T-II, 1ro B de secundaria, Matemática: 4 alumnos, 12 C (Lizbeth "
+        "Ccahuana Rojas, Paula Galindo Ascencio, Jhon Lazo Ticona, Brayan Yauri Cutipa, cada uno "
+        "con MAT-C1 a MAT-C3); los mismos cuatro de 1S-B en MAT-C1 a MAT-C3 en PERFILES.md "
+        "(Riesgo por competencia)",
     ),
     # --- The demo of 2026-10-31: the five failure types ----------------------------------
     Case(
@@ -393,6 +463,7 @@ CASES: tuple[Case, ...] = (
         no_args=("grado", "seccion"),
         facts=("61",),
         max_words=PRECISE_WORDS,
+        max_data_calls=1,
         source="demo «unidades confundidas»: en todo el colegio, 61 alumnos con C en Matemática "
         "(127 C)",
     ),

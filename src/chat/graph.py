@@ -10,7 +10,8 @@ chat/prompt.py.
 The conversation history lives in the graph state, persisted by the
 checkpointer in schema langgraph of the school's database, one thread per chat, in the
 OpenAI-compatible message shape. It is only ever appended to: assistant
-messages are replayed exactly as the model returned them.
+messages are replayed as the model returned them, except that a turn which calls tools keeps no
+text (see hold_turn_text).
 
 Nodes report progress through the custom stream (get_stream_writer); the
 route turns those reports into protocol v1 events. The question's trace arrives in
@@ -18,9 +19,11 @@ configurable["trace"]: each tool run is a span of it, each model turn adds to it
 """
 
 import asyncio
+import dataclasses
 import json
 import logging
 import operator
+from collections.abc import Callable
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.runnables import RunnableConfig
@@ -28,7 +31,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import START, StateGraph
 
 from chat.compaction import compact_messages, is_empty_answer, sanitize_messages
-from chat.llm import LLM
+from chat.llm import LLM, ModelTurn
 from chat.scope_text import ScopeTextGuard
 from chat.tools import TOOL_STATUS, TOOLS, ToolOutcome, block_requested, run_tool
 from chat.tools.resolve import drop_unsaid_stage
@@ -69,6 +72,25 @@ def has_tool_calls(message: dict[str, Any]) -> bool:
     return message["role"] == "assistant" and bool(message.get("tool_calls"))
 
 
+def hold_turn_text(turn: ModelTurn, held: str, emit: Callable[[str], None]) -> ModelTurn:
+    """Release or drop the text a model turn wrote, once the turn has ended.
+
+    A turn's text is held back while it streams, because only its end says whether it also calls
+    tools. Text written next to a tool call is written before the model has seen any data: some
+    models fill it with invented figures and then apologise for them after the tool result. So it
+    never reaches the director, and the history keeps the call with no content, so the model does
+    not re-read those figures on its next turn. A turn without tool calls is the answer: its text
+    is released whole. An empty answer is not emitted: the agent reports it as an error.
+    """
+    if has_tool_calls(turn.message):
+        if turn.message.get("content") is None:
+            return turn
+        return dataclasses.replace(turn, message={**turn.message, "content": None})
+    if held.strip():
+        emit(held)
+    return turn
+
+
 def tool_input(arguments: str) -> tuple[Any, bool]:
     """A tool call's arguments arrive as a JSON string. Returns (input, ok); an
     empty string is no input, and anything that is not JSON is answered as a
@@ -96,9 +118,11 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
             }
 
         configurable = config.get("configurable", {})
-        # A model that writes «fuera_de_alcance» instead of calling it is answered as if it had
-        # called it: the director never reads the tool's name (chat/scope_text.py).
-        guard = ScopeTextGuard(lambda text: writer({"kind": "text", "delta": text}))
+        # The turn's text is held until the turn ends (hold_turn_text). A model that writes
+        # «fuera_de_alcance» instead of calling it is answered as if it had called it: the
+        # director never reads the tool's name (chat/scope_text.py).
+        held: list[str] = []
+        guard = ScopeTextGuard(held.append)
         if state["model_calls"] > 0:
             # After a tool round the model reads the results and writes: say so, instead of
             # leaving the last tool's status on screen while it works.
@@ -106,7 +130,11 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
         # Sanitize first, so the compaction counts only real turns.
         history = compact_messages(sanitize_messages(state["messages"]))
         turn = await llm.respond(configurable["system"], history, TOOLS, guard.feed)
-        turn = guard.finish(turn)
+        turn = hold_turn_text(
+            guard.finish(turn),
+            "".join(held),
+            lambda text: writer({"kind": "text", "delta": text}),
+        )
         _trace(configurable).model_turn(turn)
         writer(
             {

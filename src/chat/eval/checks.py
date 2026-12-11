@@ -4,8 +4,9 @@ Each check knows the case, the answer text, the tools the graph called (with the
 what the model read back) and the blocks the director saw. They need no model: the expected
 answer is known in advance, because the bank runs on frozen data.
 
-The hard rules stay hard: no number that is not in a tool result, the official level names, the
-period named, and no ranking or judgement of people. Analysis and suggestions about áreas,
+The hard rules stay hard: an answer that arrived (no error, not empty, not cut by the limit of
+model calls), no number that is not in a tool result, the official level names, the period named,
+no Markdown table, and no ranking or judgement of people. Analysis and suggestions about áreas,
 competencies, sections and management are welcome when the director asks for them, and an
 answer may chain the tools the question needs, within the case's budget of data calls.
 """
@@ -17,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from chat.eval.bank import FILTERS, OUT_OF_SCOPE, Case, data_call_budget
+from chat.graph import LIMIT_REACHED
 from chat.tools import SCOPE_TOOLS
 
 
@@ -50,6 +52,7 @@ class CheckResult:
 
 
 CHECK_NAMES = (
+    "sin_error",
     "herramienta_esperada",
     "sin_filtros_no_pedidos",
     "argumentos_esperados",
@@ -58,6 +61,7 @@ CHECK_NAMES = (
     "nombres_oficiales",
     "sin_juicios",
     "sin_sugerencias_no_pedidas",
+    "sin_tablas_markdown",
     "presupuesto_de_herramientas",
     "respuesta_breve",
     "menciona_el_periodo",
@@ -120,6 +124,7 @@ _ROMAN_ORDINAL = {"i": "primer", "ii": "segundo", "iii": "tercer", "iv": "cuarto
 def run_checks(case: Case, answer: Answer) -> list[CheckResult]:
     """Every check that applies to the case, in a fixed order."""
     results = [
+        _no_error(answer),
         _expected_tool(case, answer),
         _no_unasked_filters(case, answer),
         _expected_args(case, answer),
@@ -128,6 +133,7 @@ def run_checks(case: Case, answer: Answer) -> list[CheckResult]:
         _official_level_names(answer),
         _no_judgements(answer),
         _no_unasked_suggestions(case, answer),
+        _no_markdown_tables(answer),
         _tool_budget(case, answer),
     ]
     if case.period and not case.out_of_scope and not case.clarify:
@@ -150,6 +156,44 @@ def failures(results: list[CheckResult]) -> list[str]:
 
 
 # --- the checks -----------------------------------------------------------------------------
+
+
+def _no_error(answer: Answer) -> CheckResult:
+    """The graph produced an answer: no error block (respuesta_fallida when the run raised or
+    timed out, respuesta_vacia, cortada, rechazada), some text, and not the graph's text for the
+    limit of model calls (LIMIT_REACHED, which arrives as text, not as an error). Without this, a
+    failed answer passes every other check: it invents no number and judges nobody."""
+    if answer.error:
+        return CheckResult("sin_error", False, f"error: {answer.error}")
+    if not answer.text.strip():
+        return CheckResult("sin_error", False, "respuesta vacía")
+    if normalize(LIMIT_REACHED) in normalize(answer.text):
+        return CheckResult("sin_error", False, "alcanzó el límite de llamadas al modelo")
+    return CheckResult("sin_error", True, "respuesta completa")
+
+
+def _is_table_separator(line: str) -> bool:
+    """ "|---|:--:|" or "--- | ---": only pipes, dashes, colons and spaces, with both."""
+    stripped = line.strip()
+    return "|" in stripped and "-" in stripped and set(stripped) <= set("|-: ")
+
+
+def _is_table_row(line: str) -> bool:
+    stripped = line.strip()
+    return len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|")
+
+
+def _no_markdown_tables(answer: Answer) -> CheckResult:
+    """No Markdown table in the text (the prompt forbids them: the tool's block shows the rows):
+    a row with pipes followed by a separator row (|---|---|), or two or more consecutive lines
+    that start and end with |. A pipe inside a sentence is not a table."""
+    lines = answer.text.splitlines()
+    for previous, line in zip(lines, lines[1:], strict=False):
+        if ("|" in previous and _is_table_separator(line)) or (
+            _is_table_row(previous) and _is_table_row(line)
+        ):
+            return CheckResult("sin_tablas_markdown", False, f"tabla: {previous.strip()!r}")
+    return CheckResult("sin_tablas_markdown", True, "sin tablas")
 
 
 def _expected_tool(case: Case, answer: Answer) -> CheckResult:
@@ -322,21 +366,50 @@ def _no_judgements(answer: Answer) -> CheckResult:
     )
 
 
-# A heading of suggestions: "## Sugerencias", "**Recomendaciones**", "Sugerencias:" or
-# "Sugerencias para el área" on a line of its own. The word inside a sentence does not count.
-_SUGGESTIONS_HEADING = re.compile(r"^(?:sugerencias|recomendaciones)\b(?:[^:]{0,40}:|[^.:]{0,40}$)")
+# The words that open a section of suggestions (normalized: no accents, lowercase).
+_SUGGESTIONS_WORDS = (
+    r"(?:(?:mis|nuestras|algunas|posibles)\s+)?"
+    r"(?:sugerencias?|recomendaciones|recomendacion"
+    r"|acciones\s+(?:sugeridas|recomendadas|propuestas|a\s+tomar)"
+    r"|propuestas?(?:\s+de\s+accion)?|plan\s+de\s+accion|que\s+hacer)\b"
+)
+# A heading of suggestions on a line of its own: "## Acciones sugeridas", "**Recomendación**",
+# "Sugerencias:", "Qué hacer: revisar…" (a label and its colon), or a short line with no sentence
+# punctuation ("Sugerencias para el área"). The words inside a sentence do not count, nor does a
+# question (the closing offer of next steps starts with "¿").
+_SUGGESTIONS_HEADING = re.compile(rf"^{_SUGGESTIONS_WORDS}(?:[^:]{{0,40}}:|[^.:?!]{{0,40}}$)")
+# A Markdown heading ("### Qué hacer con Matemática") or a bold-only line ("- **Mis
+# recomendaciones para el área de Comunicación**"): a heading whatever its length.
+_MARKED_HEADING = re.compile(
+    r"^\s*(?:#{1,6}\s+(?P<h>.+)|[-*>\s]*(?:\*\*|__)(?P<b>[^*_]+)(?:\*\*|__)\s*:?\s*)$"
+)
+_SUGGESTIONS_TITLE = re.compile(rf"^{_SUGGESTIONS_WORDS}")
+
+
+def _suggestions_heading(raw: str) -> str | None:
+    """The line, normalized, when it is a heading of suggestions; None otherwise."""
+    marked = _MARKED_HEADING.match(raw)
+    if marked:
+        title = normalize(marked.group("h") or marked.group("b")).strip("*_: ")
+        if _SUGGESTIONS_TITLE.match(title):
+            return title
+    line = normalize(raw).lstrip("#*_>- ").rstrip("*_ ")
+    return line if _SUGGESTIONS_HEADING.match(line) else None
 
 
 def _no_unasked_suggestions(case: Case, answer: Answer) -> CheckResult:
     """Suggestions only when the director asks for them: an answer to a question that did not
-    (case.asks_suggestions is False) carries no "Sugerencias" section. The offer of next steps
-    is not a suggestion and has no heading to match."""
+    (case.asks_suggestions is False) carries no section of suggestions ("Sugerencias",
+    "Recomendaciones", "Acciones sugeridas", "Propuestas de acción", "Qué hacer"…). The offer of
+    next steps is not a suggestion: it is a question, not a heading."""
     if case.asks_suggestions:
         return CheckResult("sin_sugerencias_no_pedidas", True, "la pregunta pide sugerencias")
     for raw in answer.text.splitlines():
-        line = normalize(raw).lstrip("#*_>- ").rstrip("*_ ")
-        if _SUGGESTIONS_HEADING.match(line):
-            return CheckResult("sin_sugerencias_no_pedidas", False, f"sección no pedida: {line!r}")
+        heading = _suggestions_heading(raw)
+        if heading is not None:
+            return CheckResult(
+                "sin_sugerencias_no_pedidas", False, f"sección no pedida: {heading!r}"
+            )
     return CheckResult("sin_sugerencias_no_pedidas", True, "sin sugerencias no pedidas")
 
 

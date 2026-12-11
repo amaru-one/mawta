@@ -142,6 +142,14 @@ class CaseRun:
     def data_calls(self) -> int:
         return data_calls(self.answer)
 
+    @property
+    def failed_answer(self) -> bool:
+        """The answer did not arrive (an error, no text, the limit of model calls): its words
+        and data calls say nothing about conciseness, so the summary leaves them out."""
+        return self.answer.error is not None or any(
+            c.name == "sin_error" and not c.passed for c in self.checks
+        )
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "case": self.case.id,
@@ -155,6 +163,7 @@ class CaseRun:
             "latency_ms": self.latency_ms,
             "palabras": self.words,
             "consultas": self.data_calls,
+            "excluida_de_concision": self.failed_answer,
             "trace_id": self.trace_id,
             "answer": self.answer.text,
             "tool_calls": [
@@ -388,11 +397,20 @@ def summary(runs: Sequence[CaseRun]) -> str:
         by_cat.setdefault(run.case.category, []).append(run)
     for category, cat_runs in by_cat.items():
         lines.append(f"  {category:28} {pass_rate(cat_runs):5.1f} %")
-    lines.append("Concisión por categoría (mediana de palabras, consultas por respuesta):")
+    lines.append(
+        "Concisión por categoría (mediana de palabras, consultas por respuesta; sin las "
+        "respuestas fallidas):"
+    )
     for category, cat_runs in by_cat.items():
-        words = median(r.words for r in cat_runs)
-        calls = sum(r.data_calls for r in cat_runs) / len(cat_runs)
-        lines.append(f"  {category:28} {words:6.0f} palabras  {calls:4.1f} consultas")
+        answered = [r for r in cat_runs if not r.failed_answer]
+        excluded = len(cat_runs) - len(answered)
+        note = f"  (excluidas por error: {excluded})" if excluded else ""
+        if not answered:
+            lines.append(f"  {category:28}      — palabras     — consultas{note}")
+            continue
+        words = median(r.words for r in answered)
+        calls = sum(r.data_calls for r in answered) / len(answered)
+        lines.append(f"  {category:28} {words:6.0f} palabras  {calls:4.1f} consultas{note}")
     lines.append(
         f"Total: {sum(r.passed for r in runs)}/{len(runs)} corridas pasan todas las "
         f"comprobaciones ({pass_rate(runs):.1f} %)"

@@ -52,16 +52,40 @@ def test_the_prompt_answers_direct_first_and_keeps_its_hard_rules():
         "one closing question with two or three next steps",
         "A very specific question",
         "give exactly that detail, however long, and nothing else",
-        "The shape of an answer, written after the tool returned",
         "call the tool first, every time, even when the answer will be one sentence",
-        "never write an answer like these without calling the tool",
+        "write the answer only after its result is back",
         "Never narrate every field of a tool result",
         "Never write Markdown tables",
         "Accepting a next step you offered",
         'no "Sugerencias" section',
+        # A precise question whose answer is a large list: short clauses, up to the broad limit.
+        "any notice a rule requires (such as the projection notice) are one short clause each",
+        "the answer may reach about 90 words",
+        # The examples show the tool call before the answer, so they never read as "answer
+        # directly".
+        "the tool call always comes first",
+        '→ call resumen_de_niveles with seccion="2do A de secundaria", then:',
+        '→ call resumen_de_niveles with grado="tercero de primaria", then:',
     ):
         assert rule in prompt, rule
-    assert "Chain as many tool calls as the question needs" not in prompt
+    for gone in (
+        "Chain as many tool calls as the question needs",
+        "Brevity is about the text you write after the tool results",
+        "never write an answer like these without calling the tool",
+        "Do not repeat in the text the rows a shown block already displays",
+    ):
+        assert gone not in prompt, gone
+    # Each rule is stated once, in the section that owns it.
+    for rule in (
+        "call the tool first",  # Data accuracy
+        'tamano_bloque="grande"',  # Charts and tables
+        "never restate its rows",  # Charts and tables
+        "at most two findings",  # Answer
+        "at most about 40 words",  # Answer
+        "one closing question with two or three next steps",  # Answer
+        "Never write Markdown tables",  # Answer
+    ):
+        assert prompt.count(rule) == 1, rule
     # The hard rules of the domain stay as they were.
     for rule in (
         "Never estimate or invent one",

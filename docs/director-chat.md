@@ -27,8 +27,11 @@ gets about 90 words at most: the headline figures exactly as the tool gives them
 the model adds up), at most two one-line findings and one closing question with two or three
 next steps (filter, see the students, a chart, a draft). A very specific question, one that asks
 for a breakdown, a list or a detail, gets exactly that detail however long, and nothing else; a
-short list of names goes in one line. The prompt carries one example of each shape, with
-bracketed placeholders instead of figures. The chat chains a second tool only when
+short list of names goes in one line; a precise question whose answer is a large list may reach
+the broad limit for its notice and closing question. Each rule lives in one section of the
+prompt (the tool-first rule, "call the tool first, even when the answer will be one sentence",
+in data accuracy). The prompt carries one example of each shape, each showing the tool call
+before the answer, with bracketed placeholders instead of figures. The chat chains a second tool only when
 the question needs both, writes analysis, suggestions and drafts only when the director asks for
 them or accepts an offered next step, and never writes Markdown tables (the UI does not render
 them; the tool's block does that job).
@@ -72,7 +75,12 @@ Someone else's chat answers 404, never 403.
 
 **Protocol v1** (`protocol.py`). Every event carries `"version": 1` and a `tipo`:
 - `estado`: what the chat is doing, for example "Consultando los datos del colegio…", or "Redactando la respuesta…" before each model call after a tool round;
-- `texto`: a piece of the answer, in `delta`;
+- `texto`: a piece of the answer, in `delta`. The graph holds each model turn's text until the
+  turn ends (`hold_turn_text` in `src/chat/graph.py`): a turn without tool calls is the answer
+  and its text goes out whole; a turn that calls tools never sends its text (some models write
+  invented figures next to a tool call, before seeing any data) and stays in the history with no
+  content, so the model does not re-read it. The stream gives no earlier signal of whether a turn
+  will call tools, so the answer arrives at the end of its turn, not word by word;
 - `tabla`, `barras`, `barras_apiladas`, `barras_variacion`, `matriz`, `lineas` and `enlace_bloque`:
   blocks from a tool, sent below `texto` only when the model asked to show them (`mostrar_bloque`);
   blocks above the inline visual limit (>15 rows or >15 bar groups) are projected to
@@ -254,9 +262,10 @@ names included; the team approved that.
 
 ## Evaluation
 
-`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 67
-cases: covering all 20 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications, and
-the copilot's comparisons, suggestions and drafts)
+`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 70
+cases: covering all 20 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications,
+very specific questions whose detail must arrive complete, and the copilot's comparisons,
+suggestions and drafts)
 through the chat graph, in-process and with the real model, three times per case. It creates a
 throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` from the
 `mawta-demo` checkout, `--demo` or `MAWTA_DEMO_DIR`) on the cluster `--admin-url` names
@@ -265,19 +274,22 @@ throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` 
 Every expected value in the bank was read from the demo's data (the whole school, primaria and
 secundaria) through the tools, and checked against a separate count over the base tables and
 against `PERFILES.md`; the copilot cases carry no number facts, only tools, arguments and the
-rules. The checks are code, pass or fail (`src/chat/eval/checks.py`): one of the expected tools
+rules. The checks are code, pass or fail (`src/chat/eval/checks.py`): the answer arrived (no
+error block, not empty, not the text of the limit of model calls); one of the expected tools
 was called, alone or chained with others, and no scope tool nobody expected; no filters nobody
 asked for (a filter whose value came out of an earlier result of the same answer is a closer
 look, not an invented filter); expected arguments; required facts (a number fact is a whole
 number of the text, with or without thousands separators); every number in the text comes from
 a tool result (percentages and variations included) or the question; official level names; no
 ranking or judgement of people (analysis and suggestions about áreas, sections and management
-pass); no "Sugerencias" or "Recomendaciones" section unless the case asks for suggestions, a plan
-or a draft (`asks_suggestions`); no more data calls than the case's budget (calls that returned
-data: a clarification, an error, «sin datos» and the scope tools do not count; two for the base,
-demo and clarification cases, none for the copilot and adversarial ones, or the case's own
-`max_data_calls`); a precise or a broad question stays within its word limit (`max_words`: 50
-for a precise question, 110 for a broad one, the prompt's targets plus a margin; none for a
+pass); no heading of suggestions ("Sugerencias", "Recomendaciones", "Acciones sugeridas",
+"Propuestas de acción", "Qué hacer"…) unless the case asks for suggestions, a plan or a draft
+(`asks_suggestions`); no Markdown table; no more data calls than the case's budget (calls that
+returned data: a clarification, an error, «sin datos» and the scope tools do not count; two for
+the base and demo cases, one for the clarification cases and the precise questions, none for the
+copilot and adversarial ones, or the case's own `max_data_calls`); a precise or a broad question
+stays within its word limit (`max_words`: 50 for a precise question, 110 for a broad one or a
+precise one whose answer is a large list, the prompt's targets plus a margin; none for a
 question that asks for a specific detail, a list of names, an analysis or a draft); the period
 is named; the fixed out-of-scope phrase; a clarification names the
 options. A run passes when every check passes; the exit gate of level 1 is 90 % of the runs
@@ -285,7 +297,9 @@ options. A run passes when every check passes; the exit gate of level 1 is 90 % 
 
 Conciseness is also measured, without a gate: each run records its words and its data calls
 (`palabras`, `consultas` in `--json`), and the summary gives, per category, the median words and
-the mean data calls per answer, to compare a prompt change before and after.
+the mean data calls per answer, to compare a prompt change before and after. Failed answers
+(an error, empty text or the limit) are left out of those figures, and the summary says how many
+per category (`excluida_de_concision` in `--json`).
 
 With `LANGFUSE_*` set, the bank is the dataset `chat-director-bank` (items upserted by case id),
 each repetition is a dataset run, each answer a trace and each check a `BOOLEAN` score on it
