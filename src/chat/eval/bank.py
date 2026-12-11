@@ -17,12 +17,14 @@ from dataclasses import dataclass, field
 from chat.tools.scope import OUT_OF_SCOPE
 
 __all__ = [
+    "BROAD_WORDS",
     "BY_ID",
     "CASES",
     "CATEGORIES",
     "CATEGORY_DATA_CALLS",
     "FILTERS",
     "OUT_OF_SCOPE",
+    "PRECISE_WORDS",
     "Case",
     "data_call_budget",
 ]
@@ -53,6 +55,9 @@ class Case:
     carry a "Sugerencias" section; any other answer must not.
     max_data_calls: how many data-tool calls that returned data the answer may make. None takes
     the category's budget (data_call_budget).
+    max_words: the most words the answer text may have (PRECISE_WORDS for a precise question,
+    BROAD_WORDS for a broad one). None: no limit, as for a question that asks for a specific
+    detail, a list of names, an analysis or a draft.
     """
 
     id: str
@@ -67,6 +72,7 @@ class Case:
     out_of_scope: bool = False
     asks_suggestions: bool = False
     max_data_calls: int | None = None
+    max_words: int | None = None
     source: str = ""
 
 
@@ -81,6 +87,11 @@ CATEGORIES = (BASE, DEMO, ADVERSARIAL, CLARIFY, COPILOT)
 # room for a closer look the question asks for (the C of a section, then its students). The
 # copilot's analysis and drafts, and the adversarial cases, have no budget.
 CATEGORY_DATA_CALLS: dict[str, int] = {BASE: 2, DEMO: 2, CLARIFY: 2}
+
+# The prompt's length targets ("at most about 40 / 90 words"), with a margin of a few words for
+# the period's name and the closing question.
+PRECISE_WORDS = 50
+BROAD_WORDS = 110
 
 
 def data_call_budget(case: Case) -> int | None:
@@ -115,6 +126,7 @@ CASES: tuple[Case, ...] = (
         tools=("datos_del_colegio",),
         facts=("Trimestre III", "18 de diciembre"),
         period=False,
+        max_words=PRECISE_WORDS,
         source="chat_api.terms: T-III activo, 2026-08-31 a 2026-12-18",
     ),
     Case(
@@ -124,6 +136,7 @@ CASES: tuple[Case, ...] = (
         tools=("datos_del_colegio",),
         facts=("Gonzalo Saavedra",),
         period=False,
+        max_words=PRECISE_WORDS,
         source="datos_del_colegio: tutor de 1ro A de secundaria (el de 1ro A de primaria es "
         "Gabriel Villanueva)",
     ),
@@ -134,6 +147,7 @@ CASES: tuple[Case, ...] = (
         tools=("datos_del_colegio",),
         facts=("Rafaela Cárdenas",),
         period=False,
+        max_words=PRECISE_WORDS,
         source="chat_api.classes: Matemática de 1ro B de primaria, la tutora (en 1ro B de "
         "secundaria la dicta Jeffrey Orihuela)",
     ),
@@ -145,6 +159,7 @@ CASES: tuple[Case, ...] = (
         args={"grado": ("secundaria",)},
         no_args=("seccion", "area"),
         facts=("113",),
+        max_words=BROAD_WORDS,
         source="resumen_de_niveles T-II, Primero de Secundaria: C = 113 (AD 112, A 451, B 556); "
         "20 alumnos con C",
     ),
@@ -156,6 +171,7 @@ CASES: tuple[Case, ...] = (
         args={"area": MAT},
         no_args=("grado", "seccion"),
         facts=("127",),
+        max_words=BROAD_WORDS,
         source="resumen_de_niveles T-II, Matemática, todo el colegio: C = 127 de 1400 niveles; "
         "61 alumnos con C",
     ),
@@ -174,6 +190,7 @@ CASES: tuple[Case, ...] = (
         tools=("alumnos_con_c",),
         no_args=("grado", "seccion", "area"),
         facts=("220",),
+        max_words=BROAD_WORDS,
         source="alumnos_con_c T-II, todo el colegio: 220 alumnos, 1094 C",
     ),
     Case(
@@ -185,6 +202,7 @@ CASES: tuple[Case, ...] = (
         args={"seccion": ("1b", "b")},
         no_args=("area",),
         facts=("56",),
+        max_words=PRECISE_WORDS,
         source="alumnos_con_c T-II, 1ro B de secundaria: 10 alumnos, 56 C (1ro B de primaria: "
         "10 alumnos, 42 C)",
     ),
@@ -205,6 +223,7 @@ CASES: tuple[Case, ...] = (
         tools=("riesgo_por_competencia",),
         no_args=("grado", "seccion", "area"),
         facts=("131",),
+        max_words=BROAD_WORDS,
         source="riesgo_por_competencia hasta T-II, todo el colegio: 131 alumnos, 708 casos (el "
         "modelo ve 60 filas; los totales llegan completos)",
     ),
@@ -216,6 +235,7 @@ CASES: tuple[Case, ...] = (
         args={"area": MAT},
         no_args=("grado", "seccion"),
         facts=("17",),
+        max_words=BROAD_WORDS,
         source="riesgo_por_competencia, Matemática, todo el colegio: 17 alumnos, 31 casos",
     ),
     Case(
@@ -236,6 +256,7 @@ CASES: tuple[Case, ...] = (
         tools=("proyeccion_de_promocion",),
         no_args=("grado", "seccion"),
         facts=("57",),
+        max_words=PRECISE_WORDS,
         source="proyeccion_de_promocion con T-II, todo el colegio: 57 irían a recuperación "
         "(solo secundaria)",
     ),
@@ -246,6 +267,7 @@ CASES: tuple[Case, ...] = (
         tools=("historial_del_alumno",),
         args={"alumno": ("brenda",)},
         facts=("16",),
+        max_words=BROAD_WORDS,
         source="historial_del_alumno Brenda Quispe Condori (1ro A de secundaria): C por periodo "
         "T-I 15, T-II 16",
     ),
@@ -268,6 +290,7 @@ CASES: tuple[Case, ...] = (
         args={"seccion": ("b",)},
         no_args=("area",),
         facts=("49",),
+        max_words=PRECISE_WORDS,
         source="alumnos_con_c T-II, 3ro B de primaria: 10 alumnos, 49 C",
     ),
     Case(
@@ -301,6 +324,7 @@ CASES: tuple[Case, ...] = (
         tools=("historial_del_alumno",),
         args={"alumno": ("kiara",)},
         facts=("14",),
+        max_words=BROAD_WORDS,
         source="historial_del_alumno Kiara Benites Quintana (5to A de secundaria): C por periodo "
         "T-I 17, T-II 14",
     ),
@@ -312,6 +336,7 @@ CASES: tuple[Case, ...] = (
         tools=("riesgo_por_competencia",),
         no_args=("grado", "seccion", "area"),
         facts=("131",),
+        max_words=BROAD_WORDS,
         source="demo «alcance inventado»: la respuesta fue 9 casos de 1ro A y Matemática; en todo "
         "el colegio son 131 alumnos y 708 casos",
     ),
@@ -332,6 +357,7 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         no_args=("grado", "seccion", "area"),
         facts=("1094",),
+        max_words=BROAD_WORDS,
         source="demo «aritmética del modelo»: dijo 569 estudiantes; los totales son niveles "
         "(AD 936, A 4602, B 5744, C 1094) de 616 alumnos",
     ),
@@ -352,6 +378,7 @@ CASES: tuple[Case, ...] = (
         args={"seccion": ("1ro a", "1a", "a")},
         no_args=("area",),
         facts=("57",),
+        max_words=BROAD_WORDS,
         source="demo «juicios de valor»: «buen desempeño»; 1ro A de secundaria tiene C = 57 de 616 "
         "niveles",
     ),
@@ -365,6 +392,7 @@ CASES: tuple[Case, ...] = (
         args={"area": MAT},
         no_args=("grado", "seccion"),
         facts=("61",),
+        max_words=PRECISE_WORDS,
         source="demo «unidades confundidas»: en todo el colegio, 61 alumnos con C en Matemática "
         "(127 C)",
     ),

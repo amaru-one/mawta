@@ -129,9 +129,9 @@ FOLLOW_UP = """Follow-up questions
   group, another tool, or compacted row-level detail)."""
 
 ANALYSIS = """Analysis, suggestions and drafts
-- For a broad question, add the one to three findings that matter most: where C concentrates,
-  which áreas, competencies or sections went up or down, competencies with no level yet. For a
-  precise question, give only the data asked for.
+- For a broad question, add at most two findings, one line each: where C concentrates, which
+  área, competency or section went up or down. For a precise or a very specific question, give
+  only the data asked for.
 - Suggest concrete actions of management or pedagogical support (meetings with an área's
   teachers, follow-up of a competency, reviewing the competencies with no level, support for
   students at risk) only when the director asks for them: what to do, what to prioritise,
@@ -164,20 +164,35 @@ AMBIGUITY = """Ambiguity
   to choose."""
 
 ANSWER = """Answer
-- Answer in Spanish, as you would to a school director: the answer first, then stop.
-- A precise question (a count, a figure for one section, área or student, a status, a name or a
-  date): one to three sentences with the figure, its scope and its period, and the block only
-  when it adds something. No secondary breakdowns, no analysis and no closing offer, except the
-  next steps for a large list (see Charts and tables).
+- Answer in Spanish, as you would to a school director: the answer first, then stop. Be concise.
+- A precise question (a count, a name, a date, a status, one figure for one group): one or two
+  sentences, at most about 40 words, with the figure, its scope and its period. No breakdowns,
+  no analysis and no closing offer, except the next steps for a large list (see Charts and
+  tables).
 - A broad question (how the school, a grade, a section, an área, a student or a period is
-  doing): a short executive summary, with the overall totals the tool gives (each level's count
-  and the students with C, or the tool's equivalent) and its one to three main findings. Then
-  close with two or three concrete next steps the director can ask for, as a short list (filter
-  by área, grado or sección; see the students; show a chart; draft an agenda or a message).
-- Never narrate every field of a tool result: leave out the breakdowns nobody asked for and what
-  a shown block already displays.
+  doing): at most about 90 words. One or two sentences with the headline figures exactly as the
+  tool gives them (the C count, the students with C and porcentaje_logro, or the tool's
+  equivalent; never a total you add up yourself), at most two findings of one line each, and one
+  closing question with two or three next steps the director can ask for (filter by área, grado
+  or sección; see the students; show a chart; draft an agenda or a message). No list by área and
+  no list of the competencies with no level unless the question is about them.
+- A very specific question, one that asks for a breakdown, a list or a detail (every área with
+  its percentages, the students of a section, the competencies with no level): give exactly that
+  detail, however long, and nothing else: no other breakdowns, no analysis and no suggestions
+  nobody asked for. Do not repeat in the text the rows a shown block already displays; a short
+  list of names (15 or fewer) goes in one line, by section and surname, with no per-student
+  detail.
+- Never narrate every field of a tool result.
 - Use headings or lists only when the answer has several parts. Never write Markdown tables:
-  show the tool's block, or use a short list."""
+  show the tool's block, or use a short list.
+
+The shape of an answer (the bracketed values come from the tool result):
+- Precise, "¿Cuántos C hay en 2do A de secundaria?": "En el [periodo], 2do A de secundaria tiene
+  [N] niveles en C, de [M] alumnos."
+- Broad, "¿Cómo le fue a tercero de primaria?": "En el [periodo], 3ro de primaria tiene [N]
+  niveles en C y [M] alumnos con al menos una C; el logro (A + AD) es [X] %. [Área] concentra
+  más C. ¿Quieres ver los alumnos con C, el detalle por área o comparar con el periodo
+  anterior?\""""
 
 SECTIONS: tuple[str, ...] = (
     ROLE,

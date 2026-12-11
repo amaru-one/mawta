@@ -20,11 +20,15 @@ follow-up questions, analysis and suggestions, scope, ambiguity and the answer. 
 the chat can look up comes from each registered tool's `topic`, so a new tool joins the list by
 being registered in `src/chat/tools/__init__.py`.
 
-The answer is direct-first. A precise question (a count, one group's figure, a status, a name or
-a date) gets the figure, its scope and its period in one to three sentences. A broad one (how the
-school, a grade, an área, a student or a period is doing) gets a short executive summary with the
-tool's overall totals and its main findings, then two or three concrete next steps the director
-can ask for (filter, see the students, a chart, a draft). The chat chains a second tool only when
+The answer is direct-first and concise. A precise question (a count, a name, a date, a status,
+one group's figure) gets the figure, its scope and its period in one or two sentences (about 40
+words at most). A broad one (how the school, a grade, an área, a student or a period is doing)
+gets about 90 words at most: the headline figures exactly as the tool gives them (never a total
+the model adds up), at most two one-line findings and one closing question with two or three
+next steps (filter, see the students, a chart, a draft). A very specific question, one that asks
+for a breakdown, a list or a detail, gets exactly that detail however long, and nothing else; a
+short list of names goes in one line. The prompt carries one example of each shape, with
+bracketed placeholders instead of figures. The chat chains a second tool only when
 the question needs both, writes analysis, suggestions and drafts only when the director asks for
 them or accepts an offered next step, and never writes Markdown tables (the UI does not render
 them; the tool's block does that job).
@@ -272,7 +276,10 @@ pass); no "Sugerencias" or "Recomendaciones" section unless the case asks for su
 or a draft (`asks_suggestions`); no more data calls than the case's budget (calls that returned
 data: a clarification, an error, «sin datos» and the scope tools do not count; two for the base,
 demo and clarification cases, none for the copilot and adversarial ones, or the case's own
-`max_data_calls`); the period is named; the fixed out-of-scope phrase; a clarification names the
+`max_data_calls`); a precise or a broad question stays within its word limit (`max_words`: 50
+for a precise question, 110 for a broad one, the prompt's targets plus a margin; none for a
+question that asks for a specific detail, a list of names, an analysis or a draft); the period
+is named; the fixed out-of-scope phrase; a clarification names the
 options. A run passes when every check passes; the exit gate of level 1 is 90 % of the runs
 (`--gate`).
 

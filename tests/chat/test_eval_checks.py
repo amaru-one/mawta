@@ -276,6 +276,18 @@ def test_word_count_measures_the_answer_text():
     assert word_count(Answer("")) == 0
 
 
+def test_a_case_with_a_word_limit_needs_a_brief_answer():
+    precise = Case("x", "¿Cuántos C hay en 1B?", "base", max_words=10)
+    short = Answer("En el Trimestre II, 1B tiene 20 niveles en C.")
+    assert check(precise, short, "respuesta_breve").passed
+    long = Answer("En el Trimestre II, 1B tiene 20 niveles en C, repartidos en varias áreas "
+                  "y competencias.")  # fmt: skip
+    result = check(precise, long, "respuesta_breve")
+    assert not result.passed and result.detail == "16 palabras de 10"
+    # A case without a limit (a specific detail, an analysis, a draft) takes no length check.
+    assert "respuesta_breve" not in names(JALADOS, long)
+
+
 def test_which_checks_apply_depends_on_the_case():
     base = {"herramienta_esperada", "sin_filtros_no_pedidos", "argumentos_esperados",
             "hechos_presentes", "numeros_del_resultado", "nombres_oficiales", "sin_juicios",

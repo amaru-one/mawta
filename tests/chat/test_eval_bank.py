@@ -6,11 +6,14 @@ from collections import Counter
 from chat.eval.bank import (
     ADVERSARIAL,
     BASE,
+    BROAD_WORDS,
+    BY_ID,
     CASES,
     CLARIFY,
     COPILOT,
     DEMO,
     FILTERS,
+    PRECISE_WORDS,
     Case,
     data_call_budget,
 )
@@ -70,6 +73,16 @@ def test_only_the_copilot_asks_for_suggestions_and_budgets_are_positive():
     for case in CASES:
         budget = data_call_budget(case)
         assert (budget is not None) == (case.category in (BASE, DEMO, CLARIFY)), case.id
+
+
+def test_word_limits_are_the_prompts_targets_and_spare_specific_and_copilot_questions():
+    limited = [c for c in CASES if c.max_words is not None]
+    assert limited, "precise and broad questions carry a word limit"
+    assert all(c.max_words in (PRECISE_WORDS, BROAD_WORDS) for c in limited)
+    assert all(c.category in (BASE, DEMO) for c in limited)
+    # A question that asks for a specific detail or a list of names has no limit.
+    for case_id in ("base-repetir-quinto", "demo-sin-nivel", "comp-colegio", "base-secciones"):
+        assert BY_ID[case_id].max_words is None, case_id
 
 
 def test_a_case_is_frozen_data():

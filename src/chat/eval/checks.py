@@ -59,6 +59,7 @@ CHECK_NAMES = (
     "sin_juicios",
     "sin_sugerencias_no_pedidas",
     "presupuesto_de_herramientas",
+    "respuesta_breve",
     "menciona_el_periodo",
     "fuera_de_alcance",
     "pide_aclaracion",
@@ -131,6 +132,8 @@ def run_checks(case: Case, answer: Answer) -> list[CheckResult]:
     ]
     if case.period and not case.out_of_scope and not case.clarify:
         results.append(_mentions_period(answer))
+    if case.max_words is not None:
+        results.append(_brief(answer, case.max_words))
     if case.out_of_scope:
         results.append(_out_of_scope(answer))
     if case.clarify:
@@ -365,8 +368,15 @@ def _tool_budget(case: Case, answer: Answer) -> CheckResult:
 
 
 def word_count(answer: Answer) -> int:
-    """The words of the answer text: a measure of length, not a check."""
+    """The words of the answer text."""
     return len(re.findall(r"\w+", answer.text))
+
+
+def _brief(answer: Answer, max_words: int) -> CheckResult:
+    """A precise or a broad question gets a concise answer: no more words than the case's limit
+    (only cases with max_words take this check)."""
+    words = word_count(answer)
+    return CheckResult("respuesta_breve", words <= max_words, f"{words} palabras de {max_words}")
 
 
 def _mentions_period(answer: Answer) -> CheckResult:
