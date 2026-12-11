@@ -120,6 +120,11 @@ class Settings(BaseSettings):
     # "fp8,bf16"), cheapest provider first. Empty = any provider OpenRouter picks.
     chat_quantizations: Annotated[list[str], NoDecode] = []
     chat_max_tokens: int = 16000
+    # One chat model call (CHAT_MODEL_TIMEOUT). The openai SDK applies it to each network
+    # operation, not to the whole call: connecting, sending, and each read of the stream. So it
+    # is the longest silence allowed from the model, whether before the first token (prefill) or
+    # between two chunks. Shutdown waits for answers in flight this long plus 10 seconds.
+    chat_model_timeout: Duration = 120.0
     # Model calls per question (each tool round is one more call).
     chat_max_model_calls: int = 8
     # Questions answered at the same time; one more answers chat_busy. The chat shares this
@@ -186,6 +191,8 @@ class Settings(BaseSettings):
     def _check(self) -> "Settings":
         if self.chat_model and not self.langgraph_database_url:
             raise ValueError("CHAT_MODEL needs LANGGRAPH_DATABASE_URL (the chat's memory)")
+        if self.chat_model_timeout <= 0:
+            raise ValueError("CHAT_MODEL_TIMEOUT must be more than 0")
         if self.chat_max_concurrent < 1:
             raise ValueError("CHAT_MAX_CONCURRENT must be at least 1")
         if self.chat_max_questions_per_day < 0:

@@ -10,7 +10,8 @@ checks, and, with LANGFUSE_* set, records the dataset `chat-director-bank`, one 
 repetition, a trace per answer and a score per check.
 
 Settings come from the environment and `.env` as for the app (OPENROUTER_API_KEY, LOCAL_LLM_URL,
-LANGFUSE_*); the database ones are replaced by the throwaway database.
+LANGFUSE_*, CHAT_MODEL_TIMEOUT); the database ones are replaced by the throwaway database.
+`--model-timeout` overrides CHAT_MODEL_TIMEOUT for a slow local model.
 """
 
 import argparse
@@ -19,9 +20,10 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from chat.eval import bank, runner
-from settings import Settings
+from settings import Settings, parse_duration
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -30,6 +32,13 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="chat-eval", description=(__doc__ or "").split("\n\n")[0])
     p.add_argument("--model", required=True, help='"proveedor:modelo", como CHAT_MODEL')
     p.add_argument("--reasoning-effort", default="", help="como CHAT_REASONING_EFFORT")
+    p.add_argument(
+        "--model-timeout",
+        type=parse_duration,
+        default=None,
+        help="como CHAT_MODEL_TIMEOUT (300, 5m): el silencio máximo del modelo en una llamada; "
+        "sin él, el de CHAT_MODEL_TIMEOUT o 120 s",
+    )
     p.add_argument(
         "--demo",
         default=os.environ.get("MAWTA_DEMO_DIR") or str(ROOT.parent / "mawta-demo"),
@@ -64,6 +73,23 @@ def select(case_ids: list[str], category: str | None) -> list[bank.Case]:
     return cases
 
 
+def eval_settings(args: argparse.Namespace, db: runner.EvalDatabase) -> Settings:
+    """The app's settings (environment and .env) on the throwaway database, with the model and
+    the options given on the command line."""
+    overrides: dict[str, Any] = {}
+    if args.model_timeout is not None:
+        overrides["chat_model_timeout"] = args.model_timeout
+    return Settings(  # pyright: ignore[reportCallIssue]
+        database_url=db.app_url,
+        admin_database_url=db.admin_url,
+        langgraph_database_url=db.langgraph_url,
+        chat_model=args.model,
+        chat_reasoning_effort=args.reasoning_effort,
+        worker_enabled=False,
+        **overrides,
+    )
+
+
 def run(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if not args.admin_url:
@@ -81,14 +107,7 @@ def run(argv: list[str] | None = None) -> int:
     print(f"chat-eval · {args.model} · {len(cases)} casos × {args.repeat}")
     db = runner.EvalDatabase.create(args.admin_url, Path(args.demo))
     try:
-        settings = Settings(  # pyright: ignore[reportCallIssue]
-            database_url=db.app_url,
-            admin_database_url=db.admin_url,
-            langgraph_database_url=db.langgraph_url,
-            chat_model=args.model,
-            chat_reasoning_effort=args.reasoning_effort,
-            worker_enabled=False,
-        )
+        settings = eval_settings(args, db)
         if settings.langfuse_ready() and not args.no_langfuse:
             print(f"Langfuse: dataset {runner.DATASET}, corrida «{run_name}»")
         else:

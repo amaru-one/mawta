@@ -216,6 +216,7 @@ partial answers, and draft `Case(...)` snippets for `src/chat/eval/bank.py`.
 | `CHAT_MAX_MODEL_CALLS` | Default 8, so an answer can chain several tool rounds. Each tool round is one more call |
 | `CHAT_MAX_QUESTIONS_PER_DAY` | Default 0 (no limit): questions per director and school day |
 | `CHAT_MAX_TOKENS` | Default 16000 |
+| `CHAT_MODEL_TIMEOUT` | Default `120s` (also `300`, `5m`). The openai SDK applies it to each network operation of a model call, not to the whole call: connecting, sending, waiting for the response headers and every read of the stream. So it is the longest the model may stay silent, before its first token (prefill of the system prompt, the tool schemas and the history) or between two chunks; a long answer that keeps streaming is never cut. A timeout before the response headers is retried once; one in the middle of the stream is not, and the answer ends in `respuesta_fallida`. Raise it for a slow local model. Shutdown waits for the answers in flight this long plus 10 seconds |
 | `EMBEDDING_MODEL` | `provider:model` of an OpenAI-compatible embeddings model for `buscar_en_notas_de_voz` (for example `local:<model>` on castle's llama-swap). Empty: notes are not embedded and the search uses words only |
 | `EMBEDDING_QUERY_PREFIX` | Text put before the director's question only (instruction-tuned embedding models such as Qwen3-Embedding want one). Default empty |
 | `EMBEDDING_TIMEOUT` | Default `5s`: the question is embedded inside the chat's transaction |
@@ -266,6 +267,8 @@ With `LANGFUSE_*` set, the bank is the dataset `chat-director-bank` (items upser
 each repetition is a dataset run, each answer a trace and each check a `BOOLEAN` score on it
 (`pasa_todo` sums them up). `--no-langfuse` keeps everything local; `--json` saves the full
 results; `--case` and `--category` narrow the bank; `--keep-db` leaves the database behind.
+The other chat settings come from the environment and `.env`, as for the app; `--model-timeout`
+(`300`, `5m`) overrides `CHAT_MODEL_TIMEOUT` for a slow local model.
 
 ## Tests
 
