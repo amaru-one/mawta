@@ -142,7 +142,7 @@ ranked.
 | `estado_de_conclusiones` | Coverage of mandatory descriptive conclusions (final vs draft vs pending) per área or section, or one student's conclusions | `tabla` |
 | `asistencia` | Attendance rate, absences, tardies and justified/excused records per section, área or student in a period or date range | `tabla` |
 | `experiencias_y_criterios` | Learning experiences and their evaluation criteria (descriptions, accepted vs pending, proposed by Mawta vs teacher) per teacher, section, área or period | `tabla` |
-| `notas_de_voz_docentes` | Which teachers record voice notes and which have zero, volume and duration in a period or last N days, plus, for a teacher or a student, every note with its period and full transcript (never one the name sweep discarded as another student's) | `tabla` |
+| `notas_de_voz_docentes` | Which teachers record voice notes and which have zero, volume and duration in the active year, one or several periods ("T-I y T-II") or the last N days, plus, for a teacher or a student, every note with its period and full transcript (never one the name sweep discarded as another student's), counted per period. `periodos` names the periods it read, and a period named without notes counts 0 | `tabla` |
 | `buscar_en_notas_de_voz` | The voice notes closest to a topic, by meaning and by words (see below), with their period, teacher, student, área and original transcript, grouped by period; or the notes of other students that mention one (`menciona`). The closest notes, not all of them: never for counting | `tabla` |
 | `participacion_docentes` | Objective operational Mawta participation per active teacher (experiences, criteria, assessments, scores, voice notes, sessions, conclusions, assistant use and last activity) | `tabla` |
 | `estado_cierre_periodo` | Term-close and SIAGIE readiness checklist before `grades_due_on`: blockers per teacher, section or área (classes without levels, pending/draft mandatory conclusions, ungraded evidences, unmarked sessions, pending voice notes) | `tabla` |
@@ -192,6 +192,12 @@ it, reads the notes it returns and writes the synthesis, citing teacher, área a
 
 Without a period, a tool uses the last one with levels. Teachers assert levels when a period
 closes, so the current period usually has none yet.
+
+A tool that reads one period (`resolve_term`) and gets a text that names several ("T-I y T-II",
+"primer y segundo trimestre", "T-I o T-II") answers with the options and the model asks which; it
+never keeps the first one silently. The voice-note tools (`notas_de_voz_docentes`,
+`buscar_en_notas_de_voz`) read several periods (`resolve_periods`): the text is split on commas,
+semicolons, "y" and "e", and each part is read as one period.
 
 Some models write a scope tool as text («fuera_de_alcance») instead of calling it. The graph
 holds back text that could still be such a name and turns it into the real call when the turn

@@ -60,20 +60,6 @@ RULE = (
 # The same expression as the GIN index on voice_notes.transcript, so the planner can use it.
 _SPANISH = literal_column("'spanish'::regconfig")
 
-_PERIOD_SPLIT = re.compile(r"\s*(?:,|;|\by\b|\be\b)\s*", re.IGNORECASE)
-
-
-def _resolve_periods(all_terms: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
-    """One or several periods ("T-I y T-II", "1, 2"); each one as resolve_term reads it."""
-    parts = [p for p in _PERIOD_SPLIT.split(text) if p.strip()] or [text]
-    out: list[dict[str, Any]] = []
-    for part in parts:
-        term = resolve.resolve_term(all_terms, part)
-        if term["id"] not in {t["id"] for t in out}:
-            out.append(term)
-    return sorted(out, key=lambda t: t["sequence"])
-
-
 TOKEN_STUDENT = "[ESTUDIANTE]"
 _WORD = re.compile(r"[^\W\d_]+")  # letters only, accents included
 
@@ -177,7 +163,7 @@ async def run_with_deps(conn: AsyncConnection, args: Args, deps: ToolDeps) -> To
 
     try:
         periods = (
-            _resolve_periods(await resolve.terms(conn), args["periodo"])
+            resolve.resolve_periods(await resolve.terms(conn), args["periodo"])
             if args.get("periodo")
             else []
         )

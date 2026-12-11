@@ -356,6 +356,33 @@ async def test_student_notes_skip_discarded_and_carry_their_period(notes_url: st
     assert [r["pendiente_barrido"] for r in rows].count(True) == 1
 
 
+async def test_student_notes_of_several_periods_come_back_labelled(notes_url: str):
+    """ "B-I y B-II" reads both periods, never the first one only, and names what it read."""
+    out = await call(
+        notes_url, "notas_de_voz_docentes", {"alumno": NAMES["a"], "periodo": "B-I y B-II"}
+    )
+    assert out.result["periodo"] == "Bimestre I y Bimestre II"
+    assert out.result["periodos"] == ["B-I", "B-II"]
+    assert [r["periodo"] for r in out.result["filas"]] == ["B-I", "B-II", "B-II"]
+    assert out.result["totales"]["notas_por_periodo"] == {"B-I": 1, "B-II": 2}
+
+    # A period named without notes is counted as 0, not left out.
+    later = await call(
+        notes_url, "notas_de_voz_docentes", {"alumno": NAMES["a"], "periodo": "B-II y B-III"}
+    )
+    assert later.result["periodos"] == ["B-II", "B-III"]
+    assert later.result["totales"]["notas_por_periodo"] == {"B-II": 2, "B-III": 0}
+
+    one = await call(notes_url, "notas_de_voz_docentes", {"alumno": NAMES["a"], "periodo": "B-I"})
+    assert one.result["periodo"] == "Bimestre I"
+    assert one.result["periodos"] == ["B-I"]
+    assert one.result["totales"]["notas_por_periodo"] == {"B-I": 1}
+
+    year = await call(notes_url, "notas_de_voz_docentes", {"alumno": NAMES["a"]})
+    assert year.result["periodo"] == "año activo"
+    assert year.result["periodos"] == ["B-I", "B-II", "B-III", "B-IV"]
+
+
 def test_reciprocal_rank_fusion_rewards_agreement():
     assert fuse(["a", "b", "c"], ["c", "a"], limit=2) == ["a", "c"]
     assert fuse(["x"], [], limit=5) == ["x"]

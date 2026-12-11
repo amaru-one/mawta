@@ -38,9 +38,7 @@ def _fmt_dt(value: datetime | None) -> str | None:
 async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     try:
         all_terms = await resolve.terms(conn)
-        term = (
-            resolve.resolve_active_term(all_terms, args["periodo"]) if args.get("periodo") else None
-        )
+        named = resolve.resolve_periods(all_terms, args["periodo"]) if args.get("periodo") else []
         area = (
             resolve.resolve_area(await resolve.areas(conn), args["area"])
             if args.get("area")
@@ -65,10 +63,11 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
 
     VN = v.voice_notes.c
     conds: list[Any] = [VN.academic_year_status == "active"]
-    if term is not None:
-        conds.append(VN.term_id == term["id"])
-    if dias is not None:
-        conds.append(VN.recorded_at >= datetime.now(UTC) - timedelta(days=dias))
+    since = datetime.now(UTC) - timedelta(days=dias) if dias is not None else None
+    if named:
+        conds.append(VN.term_id.in_([t["id"] for t in named]))
+    if since is not None:
+        conds.append(VN.recorded_at >= since)
     if area is not None:
         conds.append(VN.subject_code == area["subject_code"])
     if teacher is not None:
@@ -103,9 +102,24 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         .order_by(VN.recorded_at.desc(), VN.teacher, VN.full_name),
     )
 
+    # The periods the answer covers, so the model says exactly what it read: the ones named, or
+    # the periods of the active year that have started (those the last N days reach, with dias).
+    if named:
+        covered = named
+    else:
+        today = await resolve.school_today(conn)
+        start = since.date() if since is not None else None
+        covered = [
+            t
+            for t in all_terms
+            if (t["starts_on"] is None or t["starts_on"] <= today)
+            and (start is None or t["ends_on"] is None or t["ends_on"] >= start)
+        ]
+    periodos = [resolve.label(t) for t in covered]
+
     window_parts: list[str] = []
-    if term is not None:
-        window_parts.append(str(term["name"]))
+    if named:
+        window_parts.append(" y ".join(str(t["name"]) for t in named))
     if dias is not None:
         window_parts.append(f"últimos {dias} días")
     period_label = " · ".join(window_parts) if window_parts else "año activo"
@@ -126,6 +140,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             return ToolOutcome(
                 result={
                     "periodo": period_label,
+                    "periodos": periodos,
                     "alcance": alcance,
                     "sin_datos": f"No hay notas de voz registradas para {alcance} en {period_label}.",
                 }
@@ -147,11 +162,14 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             }
             for n in notes
         ]
-        by_period: dict[str, int] = {}
+        # Every period named counts, with 0 when it has no notes: the model must not read a
+        # missing period as one it did not look at.
+        by_period: dict[str, int] = {resolve.label(t): 0 for t in named}
         for r in detail_rows:
             by_period[r["periodo"]] = by_period.get(r["periodo"], 0) + 1
         result: dict[str, Any] = {
             "periodo": period_label,
+            "periodos": periodos,
             "alcance": alcance,
             "modo": "detalle",
             "regla": RULE,
@@ -216,6 +234,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         return ToolOutcome(
             result={
                 "periodo": period_label,
+                "periodos": periodos,
                 "alcance": alcance,
                 "sin_datos": f"No hay docentes activos en {alcance}.",
             }
@@ -260,6 +279,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
 
     result = {
         "periodo": period_label,
+        "periodos": periodos,
         "alcance": alcance,
         "modo": "resumen",
         "solo_sin_notas": solo_sin_notas,
@@ -297,9 +317,9 @@ TOOL = Tool(
     name="notas_de_voz_docentes",
     description=(
         "Reports which teachers record voice notes and which teachers have zero voice notes "
-        "(solo_sin_notas=true), in the active year, a period, or the last N days (dias). With "
-        "incluir_transcripciones=true or alumno=<name>, returns the individual voice notes with "
-        "their full transcripts and student names."
+        "(solo_sin_notas=true), in the active year, one or several periods, or the last N days "
+        "(dias). With incluir_transcripciones=true or alumno=<name>, returns the individual voice "
+        "notes with their full transcripts and student names."
     ),
     status="Consultando notas de voz de docentes…",
     params={
@@ -308,9 +328,10 @@ TOOL = Tool(
             "Student name or surname, only when asking for voice notes about one student."
         ),
         "periodo": Param(
-            'Period, only when the director named one ("actual", "último cerrado" or its name). '
-            "For several periods (T-I y T-II) leave it empty: every note carries its period. "
-            "Empty = active year (or last N days if dias is set)."
+            'One or several periods, only when the director named them ("actual", "último '
+            'cerrado", a name, or several joined with "y"): every note carries its period and the '
+            "result lists the periods it read. Empty = active year (or last N days if dias is "
+            "set)."
         ),
         "dias": Param(
             "Last N days to inspect (e.g. 7, 14, 30), only when the director asked for a recent "
