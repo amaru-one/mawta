@@ -10,6 +10,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from difflib import SequenceMatcher, get_close_matches
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -380,9 +381,42 @@ _TEACHER_PREFIXES = frozenset(
 DOCENTE_HINT = "Teacher name or surname, only when the director named one. Empty = every teacher."
 
 
+# A teacher the text does not name: at most this many options, so the model can name them all.
+MAX_TEACHER_OPTIONS = 8
+
+
+def closest_teachers(names: list[str], wanted: list[str]) -> list[str]:
+    """The teachers whose full name, or one of whose names or surnames, is close to the words
+    written (a typo, a missing accent): at most MAX_TEACHER_OPTIONS, the closest first, then
+    alphabetical. Empty when nothing is close."""
+    query = " ".join(wanted)
+    plain = {name: " ".join(tokens(name)) for name in names}
+    by_word: dict[str, list[str]] = {}
+    for name in names:
+        for word in tokens(name):
+            by_word.setdefault(word, []).append(name)
+    scores: dict[str, float] = {}
+
+    def keep(name: str, a: str, b: str) -> None:
+        scores[name] = max(scores.get(name, 0.0), SequenceMatcher(None, a, b).ratio())
+
+    full_names = list(dict.fromkeys(plain.values()))
+    for match in get_close_matches(query, full_names, n=MAX_TEACHER_OPTIONS, cutoff=0.6):
+        for name in names:
+            if plain[name] == match:
+                keep(name, query, match)
+    for w in wanted:
+        for match in get_close_matches(w, list(by_word), n=MAX_TEACHER_OPTIONS, cutoff=0.75):
+            for name in by_word[match]:
+                keep(name, w, match)
+    ranked = sorted(scores, key=lambda name: (-scores[name], plain[name], name))
+    return ranked[:MAX_TEACHER_OPTIONS]
+
+
 async def resolve_teacher(conn: AsyncConnection, text: str) -> dict[str, Any]:
     """A teacher by name or surname, in any order, accents ignored. Common titles ("profesor",
-    "docente") are ignored when another word is present."""
+    "docente") are ignored when another word is present. A name that matches nobody gets the
+    closest teachers as options, never the whole staff."""
     t = v.teacher_activity.c
     rows = await fetch_rows(
         conn,
@@ -390,14 +424,14 @@ async def resolve_teacher(conn: AsyncConnection, text: str) -> dict[str, Any]:
             t.teacher
         ),
     )
-    all_options = [r["teacher"] for r in rows if r["status"] == "active"] or [
-        r["teacher"] for r in rows
+    names = [r["teacher"] for r in rows if r["status"] == "active" and r["teacher"]] or [
+        r["teacher"] for r in rows if r["teacher"]
     ]
     raw_tokens = [tok for tok in tokens(text) if len(tok) >= 2]
     stripped = [tok for tok in raw_tokens if tok not in _TEACHER_PREFIXES]
     wanted = stripped or raw_tokens
     if not wanted:
-        raise Clarify("¿De qué docente? Escribe su nombre o apellido.", all_options)
+        raise Clarify("¿De qué docente? Escribe su nombre o apellido.", [])
 
     def matches(r: dict[str, Any]) -> bool:
         parts = tokens(r["teacher"] or "")
@@ -414,7 +448,20 @@ async def resolve_teacher(conn: AsyncConnection, text: str) -> dict[str, Any]:
         )
     if len(found) == 1:
         return found[0]
-    raise Clarify(f'No encontré a ningún docente "{text}".', all_options)
+    close = closest_teachers(names, wanted)
+    if close:
+        raise Clarify(
+            f'No encontré a ningún docente "{text}". Estos son los nombres más parecidos: '
+            "nómbralos y pregunta al director a cuál se refiere.",
+            close,
+        )
+    first = sorted(names, key=lambda name: (" ".join(tokens(name)), name))[:MAX_TEACHER_OPTIONS]
+    raise Clarify(
+        f'No encontré a ningún docente "{text}" ni un nombre parecido. Estos son los primeros '
+        f"{len(first)} de {len(names)} docentes en orden alfabético, no los más parecidos: "
+        "pregunta al director el nombre o apellido correcto.",
+        first,
+    )
 
 
 # --- the common filters ---------------------------------------------------------------------

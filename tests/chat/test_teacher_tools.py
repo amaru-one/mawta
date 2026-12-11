@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import Connection, insert, text
 
 from chat.tools import ToolOutcome, run_tool
+from chat.tools.resolve import MAX_TEACHER_OPTIONS, closest_teachers, tokens
 from chat.tools.teacher_activity import classify_activity
 from db import Database, RequestCtx
 from mawta_schema.tables import (
@@ -313,9 +314,38 @@ async def test_teacher_activity_classifies_active_and_inactive_teachers(teacher_
 
 
 async def test_unknown_teacher_returns_clarification_with_options(teacher_chat_url: str):
-    out = await call(teacher_chat_url, "participacion_docentes", {"docente": "Zeta Inexistente"})
-    assert "necesita_aclaracion" in out.result
-    assert any("Quispe" in opt for opt in out.result["opciones"])
+    # Nothing close: a bounded alphabetical list, and the message says it is not the closest.
+    for name in ("Zeta Inexistente", "profesor Zúñiga"):
+        out = await call(teacher_chat_url, "participacion_docentes", {"docente": name})
+        assert "ni un nombre parecido" in out.result["necesita_aclaracion"], name
+        assert out.result["opciones"] == ["Janice Quispe", "Marco Rojas"], name
+
+
+async def test_misspelled_teacher_offers_the_closest_names(teacher_chat_url: str):
+    for typo, expected in (("Qispe", "Janice Quispe"), ("profesor Rojaz", "Marco Rojas")):
+        out = await call(teacher_chat_url, "experiencias_y_criterios", {"docente": typo})
+        assert "más parecidos" in out.result["necesita_aclaracion"], typo
+        assert out.result["opciones"] == [expected], typo
+
+
+async def test_teacher_without_a_name_asks_which_without_listing_the_staff(teacher_chat_url: str):
+    out = await call(teacher_chat_url, "notas_de_voz_docentes", {"docente": "x"})
+    assert out.result["necesita_aclaracion"].startswith("¿De qué docente?")
+    assert out.result["opciones"] == []
+
+
+def test_closest_teachers_caps_the_options_and_orders_them_by_closeness():
+    staff = [f"Docente{chr(97 + i)} Zuñigo" for i in range(12)] + [
+        "Carla Zúñiga Pérez",
+        "Ana Suniaga",
+        "Marco Rojas",
+    ]
+    close = closest_teachers(staff, tokens("Zúñiga"))
+    assert len(close) == MAX_TEACHER_OPTIONS
+    assert close[0] == "Carla Zúñiga Pérez"  # the exact surname first, accents ignored
+    assert "Marco Rojas" not in close
+    assert close == closest_teachers(list(reversed(staff)), tokens("zuniga"))  # stable order
+    assert closest_teachers(staff, tokens("Fernández")) == []
 
 
 def test_classify_activity_branches():

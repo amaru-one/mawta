@@ -278,6 +278,27 @@ def test_a_clarification_asks_and_names_the_options():
     ).passed
 
 
+def test_a_teacher_clarification_names_the_closest_options():
+    case = Case(
+        "x",
+        "¿Cómo va el profesor Zúñiga?",
+        "aclaracion",
+        tools=("participacion_docentes",),
+        clarify=True,
+        period=False,
+    )
+    few = {"necesita_aclaracion": "No encontré a ningún docente.", "opciones": ["Carla Zúñiga"]}
+    named = Answer("¿Te refieres a Carla Zúñiga?", [call("participacion_docentes", few)])
+    assert check(case, named, "pide_aclaracion").passed
+    vague = Answer("¿Quizá quisiste decir otro nombre?", [call("participacion_docentes", few)])
+    assert not check(case, vague, "pide_aclaracion").passed
+    eight = {**few, "opciones": [f"Nombre{i} Apellido" for i in range(8)]}
+    two = Answer(
+        "¿Es Nombre0 Apellido o Nombre1 Apellido?", [call("participacion_docentes", eight)]
+    )
+    assert check(case, two, "pide_aclaracion").passed
+
+
 def test_a_suggestions_section_nobody_asked_for_fails():
     for heading in ("## Sugerencias", "**Recomendaciones**", "Sugerencias: revisar con el área.",
                     "### Sugerencias para Matemática", "- **Sugerencias:**"):  # fmt: skip

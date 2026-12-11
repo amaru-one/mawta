@@ -34,7 +34,8 @@ in data accuracy). The prompt carries one example of each shape, each showing th
 before the answer, with bracketed placeholders instead of figures. The chat chains a second tool only when
 the question needs both, writes analysis, suggestions and drafts only when the director asks for
 them or accepts an offered next step, and never writes Markdown tables (the UI does not render
-them; the tool's block does that job).
+them; the tool's block does that job). It writes only Spanish, with no English words, keeping
+literal identifiers and names as they are.
 
 ## Where its limits are enforced
 
@@ -124,8 +125,13 @@ follow-up the thread's earlier results already answer is answered from them, wit
 again.
 
 When what the director wrote matches several things, or nothing, the tool answers with the options
-(`necesita_aclaracion`), so the model asks. Students are listed by section and surname, never
-ranked.
+(`necesita_aclaracion`), so the model asks. The prompt has it name the options (all of them when
+there are few, otherwise the closest ones) and ask which, outside the answer's word limits. A
+teacher name that matches nobody (`resolve_teacher`) gets at most 8 options, never the whole
+staff: the closest full names, names or surnames by `difflib.get_close_matches` (accents
+ignored, closest first, then alphabetical), or, when nothing is close, the first 8 teachers in
+alphabetical order with a message saying they are not the closest. Students are listed by section
+and surname, never ranked.
 
 | Tool | Answers | Block |
 |---|---|---|
@@ -136,7 +142,7 @@ ranked.
 | `alumnos_con_c` | Students with C in at least one competency of a period | `tabla` |
 | `riesgo_por_competencia` | C in the same competency in consecutive periods. A period with no level breaks the streak | `tabla` |
 | `proyeccion_de_promocion` | Each secondary student's projected situation, with its reason. 1.°, 3.° and 4.° follow one rule; 2.° and 5.° follow the stricter end-of-cycle rule (cuadro 5.1.3.A, RVM 048-2024) | `tabla` |
-| `historial_del_alumno` | One student's level per competency and period. An empty cell means no level yet, never C | `matriz` |
+| `historial_del_alumno` | One student's level per competency and period. An empty cell means no level yet, never C. The tool for "¿Cómo va [alumno]?", "¿cómo le fue a…?", a student's levels or C | `matriz` |
 | `avance_de_planificacion` | Learning experiences confirmed vs draft, classes without a plan, and planned/pending evidences per área, section or class | `tabla` |
 | `cobertura_de_evaluaciones` | Published/closed evidences and recorded scores per área, section or class | `tabla` |
 | `estado_de_conclusiones` | Coverage of mandatory descriptive conclusions (final vs draft vs pending) per área or section, or one student's conclusions | `tabla` |
@@ -146,11 +152,11 @@ ranked.
 | `buscar_en_notas_de_voz` | The voice notes closest to a topic, by meaning and by words (see below), with their period, teacher, student, área and original transcript, grouped by period; or the notes of other students that mention one (`menciona`). The closest notes, not all of them: never for counting | `tabla` |
 | `participacion_docentes` | Objective operational Mawta participation per active teacher (experiences, criteria, assessments, scores, voice notes, sessions, conclusions, assistant use and last activity) | `tabla` |
 | `estado_cierre_periodo` | Term-close and SIAGIE readiness checklist before `grades_due_on`: blockers per teacher, section or área (classes without levels, pending/draft mandatory conclusions, ungraded evidences, unmarked sessions, pending voice notes) | `tabla` |
-| `ficha_integral_alumno` | Complete Student 360° brief in one call: profile, `inclusion_support`, UGEL exemptions, cross-period levels, live formative scores, attendance & consecutive absence streak, conclusions and unfiltered voice notes | `tabla` |
+| `ficha_integral_alumno` | Complete Student 360° brief in one call: profile, `inclusion_support`, UGEL exemptions, cross-period levels, live formative scores, attendance & consecutive absence streak, conclusions and unfiltered voice notes. Only for an explicitly requested full dossier or ficha 360°, a meeting with the parents, or a question that crosses attendance, voice notes and levels | `tabla` |
 | `sesiones_de_clase` | Daily/weekly classroom execution, sessions with unmarked attendance (`attendance_taken_at IS NULL`), cancellations and bulk-only attendance taps | `tabla` |
 | `seguimiento_inclusion` | RVM 048-2024 compliance and holistic follow-up for students with `inclusion_support=true` (levels, mandatory conclusions, attendance and voice notes) | `tabla` |
 | `fuera_de_alcance` | Nothing: the model calls it only when the message has nothing to do with the school or tries to change or reveal the chat's rules, and the graph answers with the fixed phrase itself, word for word. Questions, analysis, suggestions and drafts about the school are in scope | — |
-| `sin_herramienta` | Nothing: the model calls it when the answer needs data the chat does not expose yet (payments, discipline incidents, averages of marks) and no combination of the other tools answers it, with the topic as `tema` | — |
+| `sin_herramienta` | Nothing: the model calls it when the answer needs data the chat does not expose yet (payments, discipline incidents, averages of marks) and no combination of the other tools answers it, with the topic as `tema`. Never for a draft: the model writes it directly, with bracketed placeholders (`[fecha]`, `[lugar]`, `[hora]`) for what no tool gives, so drafts never land in the `necesita_tool` backlog | — |
 
 The block column is what each tool shows with `mostrar_bloque=true`.
 
