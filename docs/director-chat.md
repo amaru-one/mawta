@@ -282,8 +282,13 @@ asked for (a filter whose value came out of an earlier result of the same answer
 look, not an invented filter); expected arguments, on the last call to the expected tool (a
 section sent inside `grado` with no `seccion`, such as "1B de secundaria", counts as that
 section, the way the tools read it); required facts (a number fact is a whole
-number of the text, with or without thousands separators); every number in the text comes from
-a tool result (percentages and variations included) or the question, except the numbers that
+number of the text, with or without thousands separators; a fact with an alternative that names
+a period, such as "primer|t-i", accepts every spelling of that period, "T-I", "Trimestre I" or
+"primer trimestre", as whole words, so "Trimestre II" alone does not name the Trimestre I); every
+number in the text comes from a tool result (percentages and variations included) or the
+question, a number with thousands separators and a decimal part read as one number ("2,733.6"
+and "2.733,6" are the tool's 2733.6, "1.094" is 1094; "45.7" and "0,125" stay decimals), except
+the numbers that
 only format a draft: the number of a list marker at the start of a line ("1.", "2)", also after
 a Markdown heading or bold mark; the rest of the line is checked), a clock time ("10:00 h", never
 data: no tool returns a time of day), and a duration ("15 min", "20 minutos", "1 h") unless a
