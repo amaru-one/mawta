@@ -141,6 +141,60 @@ def test_the_figures_of_comparisons_and_percentages_count_as_data():
     assert check(JALADOS, Answer("En el Trimestre II…", [compared]), "menciona_el_periodo").passed
 
 
+AGENDA = Case("x", "Arma la agenda de la reunión.", "copiloto", tools=("resumen_de_niveles",))
+AGENDA_RESULT = {"periodo": "Trimestre II", "alumnos_con_C": 61, "total_de_C": 157}
+
+
+def numbers_check(text: str, *calls: ToolCall):
+    return check(AGENDA, Answer(text, list(calls or [call(result=AGENDA_RESULT)])),
+                 "numeros_del_resultado")  # fmt: skip
+
+
+def test_list_numbering_and_agenda_times_are_not_data():
+    # The borrador-agenda-com drafts: item numbers, durations and clock times format the agenda.
+    agenda = (
+        "**Hora:** 10:00 h\n\n"
+        "1. Bienvenida (10 min)\n"
+        "2) Revisión de resultados – 20 minutos: 61 alumnos con C, 157 C en total\n"
+        "### 3. Acuerdos (1 h)\n"
+        "**4. Cierre** a las 11:30\n"
+    )
+    result = numbers_check(agenda)
+    assert result.passed, result.detail
+    # A sum the model worked out itself still fails, in an agenda or not.
+    result = numbers_check(agenda + "5. Total pendiente: 3454 notas\n")
+    assert not result.passed and result.detail.endswith(": 3454")
+
+
+def test_only_the_list_marker_number_is_formatting():
+    # The marker's number is skipped, the figures after it on the line are not.
+    result = numbers_check("1. Hay 62 alumnos con C.")
+    assert not result.passed and result.detail.endswith(": 62")
+    # A marker number that is also stated as a figure elsewhere is still checked there.
+    result = numbers_check("1. Resultados\n2. Hay 2 secciones.")
+    assert not result.passed and result.detail.endswith(": 2")
+    # A line that starts with a figure is not a list marker.
+    assert numbers_check("61 alumnos tienen C.").passed
+    result = numbers_check("62 alumnos tienen C.")
+    assert not result.passed and result.detail.endswith(": 62")
+    # Plain numbers, percentages and figures next to "alumnos", "C" or "niveles" stay data.
+    for text in ("El 15 % tiene C.", "Hay 15 alumnos con C.", "Son 15 C.", "Hay 15 niveles."):
+        assert not numbers_check(text).passed, text
+
+
+def test_durations_are_data_when_a_result_carries_them():
+    # notas_de_voz_docentes returns minutes: "2,733 minutos" rounds its 2733.6, so it fails.
+    notes = call(
+        "notas_de_voz_docentes", {"totales": {"total_notas": 10790, "duracion_total_min": 2733.6}}
+    )
+    assert numbers_check("10.790 notas (2733,6 minutos).", notes).passed
+    result = numbers_check("10.790 notas (2,733 minutos).", notes)
+    assert not result.passed and result.detail.endswith(": 2733")
+    assert not numbers_check("Reunión de 25 min.", notes).passed
+    # Clock times never are: no tool returns a time of day.
+    assert numbers_check("Reunión a las 10:30 h.", notes).passed
+
+
 def test_invented_level_names_fail():
     assert check(JALADOS, Answer("Hay 20 con C (En inicio)."), "nombres_oficiales").passed
     bad = check(JALADOS, Answer("B (Básico) y AD (Avanzado)."), "nombres_oficiales")

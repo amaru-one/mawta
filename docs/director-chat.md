@@ -257,7 +257,12 @@ was called, alone or chained with others, and no scope tool nobody expected; no 
 asked for (a filter whose value came out of an earlier result of the same answer is a closer
 look, not an invented filter); expected arguments; required facts (a number fact is a whole
 number of the text, with or without thousands separators); every number in the text comes from
-a tool result (percentages and variations included) or the question; official level names; no
+a tool result (percentages and variations included) or the question, except the numbers that
+only format a draft: the number of a list marker at the start of a line ("1.", "2)", also after
+a Markdown heading or bold mark; the rest of the line is checked), a clock time ("10:00 h", never
+data: no tool returns a time of day), and a duration ("15 min", "20 minutos", "1 h") unless a
+result of the answer carries durations (`notas_de_voz_docentes` returns minutes and seconds, so
+there a rounded "2,733 minutos" still fails); official level names; no
 ranking or judgement of people (analysis and suggestions about áreas, sections and management
 pass); the period is named; the fixed out-of-scope phrase; a clarification names the options. A run passes when every check passes; the exit gate
 of level 1 is 90 % of the runs (`--gate`).
