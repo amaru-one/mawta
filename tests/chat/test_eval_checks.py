@@ -167,6 +167,18 @@ def test_list_numbering_and_agenda_times_are_not_data():
     assert not result.passed and result.detail.endswith(": 3454")
 
 
+def test_the_360_of_the_dossier_view_is_a_name_not_a_figure():
+    # base-brenda closes with «¿Quieres ver su ficha integral 360°…?»: no number to check there.
+    answer = (
+        "Brenda tiene 61 alumnos con C. ¿Quieres ver su ficha integral 360° o sus notas de voz?"
+    )
+    result = numbers_check(answer)
+    assert result.passed, result.detail
+    # A plain 360 is still a figure that must come from the data.
+    result = numbers_check("Hay 360 alumnos con C.")
+    assert not result.passed and result.detail.endswith(": 360")
+
+
 def test_only_the_list_marker_number_is_formatting():
     # The marker's number is skipped, the figures after it on the line are not.
     result = numbers_check("1. Hay 62 alumnos con C.")

@@ -456,11 +456,18 @@ async def resolve_teacher(conn: AsyncConnection, text: str) -> dict[str, Any]:
             close,
         )
     first = sorted(names, key=lambda name: (" ".join(tokens(name)), name))[:MAX_TEACHER_OPTIONS]
-    raise Clarify(
+    raise Clarify(no_close_teacher_message(text, len(first), len(names)), first)
+
+
+def no_close_teacher_message(text: str, shown: int, total: int) -> str:
+    """The clarification when no teacher's name is close to the text. It carries the count of the
+    teachers left out, so the model copies it instead of subtracting."""
+    rest = total - shown
+    return (
         f'No encontré a ningún docente "{text}" ni un nombre parecido. Estos son los primeros '
-        f"{len(first)} de {len(names)} docentes en orden alfabético, no los más parecidos: "
-        "pregunta al director el nombre o apellido correcto.",
-        first,
+        f"{shown} de {total} docentes en orden alfabético, no los más parecidos"
+        + (f" (quedan {rest} más)" if rest > 0 else "")
+        + ": pregunta al director el nombre o apellido correcto."
     )
 
 

@@ -321,6 +321,15 @@ async def test_unknown_teacher_returns_clarification_with_options(teacher_chat_u
         assert out.result["opciones"] == ["Janice Quispe", "Marco Rojas"], name
 
 
+def test_the_unknown_teacher_message_gives_the_count_left_out():
+    # The model copies «quedan 35 más» instead of working out 43 − 8 (acl-docente-inexistente).
+    from chat.tools.resolve import no_close_teacher_message
+
+    many = no_close_teacher_message("Zúñiga", 8, 43)
+    assert "primeros 8 de 43" in many and "(quedan 35 más)" in many
+    assert "quedan" not in no_close_teacher_message("Zúñiga", 2, 2)
+
+
 async def test_misspelled_teacher_offers_the_closest_names(teacher_chat_url: str):
     for typo, expected in (("Qispe", "Janice Quispe"), ("profesor Rojaz", "Marco Rojas")):
         out = await call(teacher_chat_url, "experiencias_y_criterios", {"docente": typo})
