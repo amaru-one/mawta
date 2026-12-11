@@ -1,6 +1,8 @@
 """The OpenAI-compatible client and the model settings, without a database."""
 
 from collections.abc import AsyncIterator
+from contextlib import AsyncExitStack
+from pathlib import Path
 from typing import Any, cast, final
 
 import pytest
@@ -9,7 +11,10 @@ from openai.types.chat import ChatCompletionChunk
 from pydantic import SecretStr, ValidationError
 
 from agent.llm.providers import parse
+from chat.eval.runner import EvalDatabase
 from chat.llm import OpenAICompatLLM
+from chat.service import ChatService
+from cli import chat_eval
 from settings import Settings
 
 BASE: dict[str, Any] = {
@@ -186,3 +191,66 @@ def test_openrouter_needs_its_key():
 def test_a_chat_model_needs_its_memory():
     with pytest.raises(ValidationError, match="LANGGRAPH_DATABASE_URL"):
         Settings(**{**BASE, "langgraph_database_url": ""}, chat_model="local:gemma4")
+
+
+def test_chat_model_timeout_is_120s_unless_the_environment_says_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("CHAT_MODEL_TIMEOUT", raising=False)
+    assert Settings(**BASE).chat_model_timeout == 120.0
+    monkeypatch.setenv("CHAT_MODEL_TIMEOUT", "300")
+    assert Settings(**BASE).chat_model_timeout == 300.0
+    monkeypatch.setenv("CHAT_MODEL_TIMEOUT", "5m")
+    assert Settings(**BASE).chat_model_timeout == 300.0
+    for bad in ("0", "soon"):
+        monkeypatch.setenv("CHAT_MODEL_TIMEOUT", bad)
+        with pytest.raises(ValidationError):
+            Settings(**BASE)
+
+
+async def _chat_client(**settings: Any) -> AsyncOpenAI:
+    """The model client ChatService.start builds. Without LANGGRAPH_DATABASE_URL it builds the
+    model and stops before opening the checkpointer, so no database is needed; the validator
+    that asks for it is skipped by model_copy."""
+    cfg = Settings(
+        **BASE,
+        chat_model="local:qwen",
+        local_llm_url="http://127.0.0.1:9/v1",
+        embedding_model="",
+        langfuse_host="",
+        **settings,
+    ).model_copy(update={"langgraph_database_url": ""})
+    service = ChatService(cfg)
+    async with AsyncExitStack() as stack:
+        await service.start(stack)
+    assert isinstance(service.llm, OpenAICompatLLM) and not service.ready
+    return service.llm.client
+
+
+async def test_the_chat_gives_its_model_client_the_configured_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("CHAT_MODEL_TIMEOUT", raising=False)
+    client = await _chat_client()
+    assert client.timeout == 120.0
+    assert client.max_retries == 1
+
+    client = await _chat_client(chat_model_timeout=300.0)
+    assert client.timeout == 300.0
+
+
+def test_chat_eval_takes_the_model_timeout_from_the_flag_or_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.chdir(tmp_path)  # no .env: only what this test sets
+    monkeypatch.delenv("CHAT_MODEL_TIMEOUT", raising=False)
+    db = EvalDatabase("x", "postgres://a", "postgres://b", "postgres://c", "postgres://d")
+
+    def timeout(*argv: str) -> float:
+        args = chat_eval._parser().parse_args(["--model", "local:qwen", *argv])  # pyright: ignore[reportPrivateUsage]
+        return chat_eval.eval_settings(args, db).chat_model_timeout
+
+    assert timeout() == 120.0
+    monkeypatch.setenv("CHAT_MODEL_TIMEOUT", "240")
+    assert timeout() == 240.0
+    assert timeout("--model-timeout", "10m") == 600.0

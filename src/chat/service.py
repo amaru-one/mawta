@@ -22,8 +22,8 @@ from chat.tracing import LangfuseTracer, NoTracer, Tracer, traced_openai_client
 from errors import AppError
 from settings import Settings
 
-# A model answer can take a while (several tool rounds); this bounds one model call.
-MODEL_TIMEOUT = 120.0
+# Shutdown waits for the answers in flight one model timeout (CHAT_MODEL_TIMEOUT) plus this.
+DRAIN_MARGIN = 10.0
 
 
 def unavailable() -> AppError:
@@ -95,13 +95,14 @@ class ChatService:
             ref = cfg.chat_model_ref()
             assert ref is not None
             # With Langfuse, the openai client is its drop-in subclass: each model call becomes
-            # a generation under the question's span.
+            # a generation under the question's span. The timeout bounds each network operation
+            # of a model call (the longest silence from the model), not the whole call.
             client_cls = traced_openai_client() if isinstance(self.tracer, LangfuseTracer) else None
             self.llm = OpenAICompatLLM(
                 client_for(
                     ref,
                     cfg.endpoints(),
-                    timeout=MODEL_TIMEOUT,
+                    timeout=cfg.chat_model_timeout,
                     **({"client_cls": client_cls} if client_cls is not None else {}),
                 ),
                 ref,
@@ -156,7 +157,10 @@ class ChatService:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def drain(self, timeout: float = MODEL_TIMEOUT + 10) -> None:
-        """Wait for the answers in flight (shutdown)."""
+    async def drain(self, timeout: float | None = None) -> None:
+        """Wait for the answers in flight (shutdown), by default CHAT_MODEL_TIMEOUT plus
+        DRAIN_MARGIN seconds."""
+        if timeout is None:
+            timeout = self.settings.chat_model_timeout + DRAIN_MARGIN
         if self.tasks:
             await asyncio.wait(list(self.tasks), timeout=timeout)
