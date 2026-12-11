@@ -515,6 +515,34 @@ def test_a_grouped_number_with_a_decimal_part_is_one_number():
     assert not check(case, rounded, "numeros_del_resultado").passed
 
 
+def test_a_plain_space_groups_thousands_and_a_date_day_drops_its_zero():
+    # The integration run: cop-seguimiento-docente wrote «10 790 notas (2 733 minutos)» with plain
+    # spaces, read as 10, 790, 2 and 733; base-asistencia-semana wrote «7–11 de diciembre» and the
+    # calendar anchor says 2026-12-07.
+    result = {"total_de_notas": 10790, "duracion_total_min": 2733}
+    answer = Answer(
+        "Se registraron 10 790 notas de voz (2 733 minutos).",
+        [call("notas_de_voz_docentes", result)],
+    )
+    assert check(JALADOS, answer, "numeros_del_resultado").passed
+    dated = Answer(
+        "Esta semana (7–11 de diciembre) hubo 20 alumnos con C en el Trimestre II.",
+        [call()],
+        context="Today is 2026-12-11 (America/Lima). Week starts 2026-12-07.",
+    )
+    assert check(JALADOS, dated, "numeros_del_resultado").passed
+    # Two numbers apart are not merged: "3 120" is one number only with exactly three digits after.
+    apart = Answer(
+        "En 3 secciones hay 120 niveles en C.", [call(result={"secciones": 3, "c": 120})]
+    )
+    assert check(JALADOS, apart, "numeros_del_resultado").passed
+    # An invented day still fails.
+    wrong_day = Answer(
+        "El 8 de diciembre hubo 20 alumnos con C.", [call()], context="Today is 2026-12-07."
+    )
+    assert not check(JALADOS, wrong_day, "numeros_del_resultado").passed
+
+
 def test_plain_decimals_dates_and_times_are_not_grouped_numbers():
     result = {"porcentaje": 45.7, "promedio": 1.5, "fraccion": 0.125, "fecha": "2026-12-07"}
     for text in (

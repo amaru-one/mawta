@@ -80,14 +80,15 @@ def normalize(text: str) -> str:
 
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
-# A number written with thousands separators: "1.094", "1,094", "1 094" (no-break or narrow
-# space), with or without a decimal part written with the other mark: "2,733.6", "2.733,6",
-# "2 733,6". The tools write 1094 and 2733.6; the school-wide totals are this large. Every group
-# uses the same separator and the first group does not start with 0 ("0.125" is a decimal). A
-# decimal part with the grouping mark ("1.094.5") is no number, and stays as it is.
+# A number written with thousands separators: "1.094", "1,094", "1 094" (a plain, no-break or
+# narrow space, as Spanish style allows: \u00ab10 790 notas\u00bb), with or without a decimal part written
+# with the other mark: "2,733.6", "2.733,6", "2 733,6". The tools write 1094 and 2733.6; the
+# school-wide totals are this large. Every group uses the same separator and the first group does
+# not start with 0 ("0.125" is a decimal). A decimal part with the grouping mark ("1.094.5") is no
+# number, and stays as it is.
 _GROUPED = re.compile(
     r"(?<!\d)(?<!\d[.,])"
-    r"(?P<whole>[1-9]\d{0,2}(?P<sep>[.,\u00a0\u202f])\d{3}(?:(?P=sep)\d{3})*)"
+    r"(?P<whole>[1-9]\d{0,2}(?P<sep>[., \u00a0\u202f])\d{3}(?:(?P=sep)\d{3})*)"
     r"(?P<decimal>(?!(?P=sep))[.,]\d+)?"
     r"(?!\d|[.,]\d)"
 )
@@ -395,11 +396,13 @@ def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
 
 
 def _canonical(number: str) -> str:
-    """ "13,0" and "13.0" are "13"; "1.5" stays "1.5"."""
+    """ "13,0" and "13.0" are "13"; "1.5" stays "1.5"; "07" is "7" (the day of an ISO date such
+    as 2026-12-07, written «7 de diciembre»)."""
     value = number.replace(",", ".")
     if "." in value:
         value = value.rstrip("0").rstrip(".")
-    return value or "0"
+    whole, dot, decimals = value.partition(".")
+    return (whole.lstrip("0") or "0") + dot + decimals
 
 
 def _official_level_names(answer: Answer) -> CheckResult:
