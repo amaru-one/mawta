@@ -229,11 +229,15 @@ def resolve_grade(all_sections: list[dict[str, Any]], text: str) -> Grade:
     exact = [g for g in grades if norm(g.grade_long) == t]
     if exact:
         return exact[0]
-    n = number_in(t, roman=False)
-    candidates = [g for g in grades if n is not None and g.position == n]
+    numbers = {n for tok in tokens(t) if (n := number_in(tok, roman=False)) is not None}
+    candidates = [g for g in grades if g.position in numbers]
     for stage in ("secundaria", "primaria", "inicial"):
         if stage in t:
             candidates = [g for g in candidates if g.stage and norm(g.stage) == stage]
+    if len(numbers) > 1:
+        # "1ro y 2do" names two grades, and a tool reads one: ask instead of keeping the first.
+        raise Clarify(f'"{text}" nombra más de un grado. ¿Cuál?',
+                      [g.grade_long for g in candidates] or options)  # fmt: skip
     if len(candidates) == 1:
         return candidates[0]
     if len(candidates) > 1:
@@ -487,9 +491,25 @@ def drop_unsaid_stage(args: Any, said: str) -> Any:
     return out
 
 
+# The Spanish conjunctions that join two grades: "1ro y 2do", "primero o segundo", "1ro u 8vo".
+_CONJUNCTIONS = ("y", "e", "o", "u")
+
+
+def _names_a_grade(tok: str) -> bool:
+    """A token that names a grade's number: "2", "segundo", "ii"."""
+    return tok.isdigit() or tok in ORDINALS or tok in ROMAN
+
+
 def names_a_section(text: str) -> bool:
-    """ "1B de secundaria", "1ro B": a grade text that carries a section letter."""
-    return any(len(tok) == 1 and tok.isalpha() for tok in tokens(text))
+    """ "1B de secundaria", "1ro B", "5to E": a grade text that carries a section letter. Any
+    one letter is a section, because a school names its sections freely, except a conjunction
+    followed by another grade: "1ro y 2do de secundaria" names two grades, not section Y."""
+    toks = tokens(text)
+    return any(
+        len(tok) == 1 and tok.isalpha()
+        and not (tok in _CONJUNCTIONS and i + 1 < len(toks) and _names_a_grade(toks[i + 1]))
+        for i, tok in enumerate(toks)
+    )  # fmt: skip
 
 
 async def resolve_scope(

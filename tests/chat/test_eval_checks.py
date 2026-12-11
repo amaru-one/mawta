@@ -453,3 +453,26 @@ def test_the_arguments_are_judged_on_the_call_the_answer_comes_from():
          call("resumen_de_niveles", grado="1")],
     )  # fmt: skip
     assert not check(case, lost_it, "argumentos_esperados").passed
+
+
+def test_a_section_sent_inside_grado_is_the_section_the_tools_read():
+    """resolve_scope reads grado="1B de secundaria" with no seccion as that section: the check
+    agrees with the tools (base-c-en-1b, demo-1ro-a)."""
+    case = Case(
+        "x", "¿Cuántos C hay en 1B de secundaria?", "base", tools=("alumnos_con_c",),
+        args={"seccion": ("1b", "b")},
+    )  # fmt: skip
+    for grado in ("1B de secundaria", "1ro B de secundaria", "1ro B"):
+        answer = Answer("…", [call(grado=grado)])
+        assert check(case, answer, "argumentos_esperados").passed, grado
+        assert check(case, answer, "sin_filtros_no_pedidos").passed, grado
+    assert check(case, Answer("…", [call(grado="1B", seccion="")]), "argumentos_esperados").passed
+    # A wrong section inside grado is still wrong, and so is a grade with no section.
+    for grado in ("1ro A de secundaria", "1C", "Primero de Secundaria", "1ro y 2do"):
+        assert not check(case, Answer("…", [call(grado=grado)]), "argumentos_esperados").passed
+    # A seccion that was sent is the one judged, whatever grado says.
+    wrong = Answer("…", [call(grado="1B de secundaria", seccion="1A")])
+    assert not check(case, wrong, "argumentos_esperados").passed
+    # The call the answer comes from is still the last one to the expected tool.
+    lost_it = Answer("…", [call(grado="1B de secundaria"), call(grado="Primero de Secundaria")])
+    assert not check(case, lost_it, "argumentos_esperados").passed

@@ -20,6 +20,7 @@ from typing import Any
 from chat.eval.bank import FILTERS, OUT_OF_SCOPE, Case, data_call_budget
 from chat.graph import LIMIT_REACHED
 from chat.tools import SCOPE_TOOLS
+from chat.tools.resolve import names_a_section
 
 
 @dataclass(frozen=True)
@@ -216,7 +217,8 @@ def _expected_tool(case: Case, answer: Answer) -> CheckResult:
 
 def _no_unasked_filters(case: Case, answer: Answer) -> CheckResult:
     """No tool call narrows the scope with a filter the question did not ask for. A section
-    names its grade too ("1B" is primero B), so a grado next to an asked-for section is asked.
+    names its grade too ("1B" is primero B), so a grado next to an asked-for section is asked,
+    and so is a section sent inside grado ("1B de secundaria", read as the section).
     A filter whose value came out of an earlier result of the same answer is a closer look, not
     an invented filter: the área that went down in comparar_periodos, then its students."""
     asked = set(case.args)
@@ -242,7 +244,9 @@ def _no_unasked_filters(case: Case, answer: Answer) -> CheckResult:
 def _expected_args(case: Case, answer: Answer) -> CheckResult:
     """The last call to the expected tool, the one the answer comes from, carries the asked-for
     arguments. A first call the tool answered with a clarification ("1" is primaria or
-    secundaria) and a second, corrected call is a right answer."""
+    secundaria) and a second, corrected call is a right answer. A section sent inside grado
+    with no seccion ("1B de secundaria") is the section, as resolve_scope reads it: the
+    expected seccion is looked for in the grado."""
     if not case.args:
         return CheckResult("argumentos_esperados", True, "no se esperan argumentos")
     call = next((c for c in reversed(answer.tool_calls) if c.name in case.tools), None)
@@ -251,8 +255,12 @@ def _expected_args(case: Case, answer: Answer) -> CheckResult:
             return CheckResult("argumentos_esperados", True, "respondió sin herramienta")
         return CheckResult("argumentos_esperados", False, "no hubo llamada a la herramienta")
     missing: list[str] = []
+    grado = str(call.input.get("grado") or "")
     for name, options in case.args.items():
-        given = normalize(str(call.input.get(name) or ""))
+        value = call.input.get(name)
+        if name == "seccion" and not value and names_a_section(grado):
+            value = grado
+        given = normalize(str(value or ""))
         if not any(normalize(option) in given for option in options):
             missing.append(f"{name}={given!r} (esperado {'/'.join(options)})")
     return CheckResult("argumentos_esperados", not missing, "; ".join(missing) or "argumentos ok")
