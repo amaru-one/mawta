@@ -99,7 +99,12 @@ a connection that has been silent for 45 s.
 
 The tools are read-only. Each one applies the glossary in its own SQL,
 because the `chat_api` views only hand over clean data, and computes every total, percentage and
-difference itself, so the model copies figures and never works them out.
+difference itself, so the model copies figures and never works them out. A percentage of progress
+toward completing something (`porcentaje_completado`, `porcentaje_planificado`,
+`porcentaje_clases_con_evidencias`, `porcentaje_asistencia_marcada`) goes through
+`levels.completion_percent`: it is never 100.0 while one item is still pending (99.9 instead) nor
+0.0 once one is done (0.1 instead). Rates and distributions (attendance, level shares, logro) round
+as usual.
 
 Reading data and showing it are separate. Every data tool takes `mostrar_bloque` (boolean,
 `false` by default): with `false` the model reads the result silently, to look into something,

@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import Connection, insert, text
 
 from chat.tools import ToolOutcome, run_tool
+from chat.tools.levels import completion_percent
 from db import Database, RequestCtx
 from mawta_schema.tables import (
     AttendanceRecord,
@@ -243,6 +244,12 @@ async def test_conclusions_reports_mandatory_coverage_and_student_detail(school_
     assert totals["completadas"] == 1
     assert totals["total_borradores"] == 1
     assert totals["pendientes"] == totals["obligatorias"] - 1
+    # Progress toward closing the period: never 100 while one is still pending.
+    assert totals["porcentaje_completado"] == completion_percent(1, totals["obligatorias"])
+    assert 0.0 < totals["porcentaje_completado"] < 100.0
+    for g in group_out.result["grupos"]:
+        if g["pendientes"]:
+            assert g["porcentaje_completado"] < 100.0, g["grupo"]
     assert group_out.blocks[0]["tipo"] == "tabla"
 
     # Single student lookup (pick Ana Alvarez or whoever got the first conclusion; verify schema)

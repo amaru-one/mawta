@@ -19,7 +19,7 @@ from chat.tools import (
 )
 from chat.tools.base import MOSTRAR_BLOQUE, Clarify, Param, Tool, rows_for_model, shown
 from chat.tools.compare_periods import pick_terms, variation
-from chat.tools.levels import Group, percentages
+from chat.tools.levels import Group, completion_percent, percent, percentages
 from chat.tools.promotion import Area, project_end_of_cycle, project_mid_cycle, rule_for
 from chat.tools.resolve import resolve_section
 from db import Database, RequestCtx
@@ -236,6 +236,20 @@ def test_percentages_have_one_decimal_and_logro_is_a_plus_ad():
         "porcentaje_logro": 50.0,
     }
     assert percentages([0, 0, 0, 0])["porcentaje_logro"] == 0.0
+
+
+def test_completion_never_rounds_to_complete_or_to_nothing():
+    # 3,976 of 3,977 rounds to 100.0, but one is still pending: the period cannot close.
+    assert percent(3976, 3977) == 100.0
+    assert completion_percent(3976, 3977) == 99.9
+    assert percent(1, 5000) == 0.0
+    assert completion_percent(1, 5000) == 0.1
+    assert completion_percent(0, 10) == 0.0
+    assert completion_percent(10, 10) == 100.0
+    assert completion_percent(1, 3) == 33.3
+    # Nothing required: 0, like percent; a tool that counts it as complete says 100 itself.
+    assert completion_percent(0, 0) == 0.0
+    assert completion_percent(3, 0) == 0.0
 
 
 async def test_summary_of_an_area_by_competency_names_the_ones_without_levels(chat_url: str):

@@ -176,7 +176,9 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
                 "canceladas": sum(1 for r in rows if r["status"] == "cancelled"),
                 "asistencia_marcada": total_marked,
                 "asistencia_pendiente": total_pending,
-                "porcentaje_asistencia_marcada": levels.percent(total_marked, total_non_cancelled)
+                "porcentaje_asistencia_marcada": levels.completion_percent(
+                    total_marked, total_non_cancelled
+                )
                 if total_non_cancelled
                 else 100.0,
             },
@@ -243,7 +245,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     for b in sorted(buckets.values(), key=lambda x: x["grupo"]):
         denom = b["asistencia_marcada"] + b["asistencia_pendiente"]
         b["porcentaje_asistencia_marcada"] = (
-            levels.percent(b["asistencia_marcada"], denom) if denom else 100.0
+            levels.completion_percent(b["asistencia_marcada"], denom) if denom else 100.0
         )
         all_groups.append(b)
 
@@ -275,7 +277,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             "sin_iniciar_pasadas": total_unstarted,
             "asistencia_marcada": total_marked,
             "asistencia_pendiente": total_pending,
-            "porcentaje_asistencia_marcada": levels.percent(total_marked, total_denom)
+            "porcentaje_asistencia_marcada": levels.completion_percent(total_marked, total_denom)
             if total_denom
             else 100.0,
             "sesiones_solo_masivo": total_bulk,
