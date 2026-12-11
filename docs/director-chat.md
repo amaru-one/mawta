@@ -255,7 +255,9 @@ against `PERFILES.md`; the copilot cases carry no number facts, only tools, argu
 rules. The checks are code, pass or fail (`src/chat/eval/checks.py`): one of the expected tools
 was called, alone or chained with others, and no scope tool nobody expected; no filters nobody
 asked for (a filter whose value came out of an earlier result of the same answer is a closer
-look, not an invented filter); expected arguments; required facts (a number fact is a whole
+look, not an invented filter); expected arguments, on the last call to the expected tool (a
+section sent inside `grado` with no `seccion`, such as "1B de secundaria", counts as that
+section, the way the tools read it); required facts (a number fact is a whole
 number of the text, with or without thousands separators); every number in the text comes from
 a tool result (percentages and variations included) or the question; official level names; no
 ranking or judgement of people (analysis and suggestions about áreas, sections and management

@@ -872,6 +872,41 @@ def test_a_grade_that_carries_a_section_letter_is_read_as_a_section():
     assert not names_a_section("Primero de Secundaria")
     assert not names_a_section("5to de secundaria")
     assert not names_a_section("1ro")
+    assert names_a_section("1ro A de secundaria")
+    assert names_a_section("5to E")
+    assert names_a_section("5to E de secundaria")
+    # A conjunction between two grades is not a section letter.
+    assert not names_a_section("1ro y 2do de secundaria")
+    assert not names_a_section("1ro y 2do")
+    assert not names_a_section("primero o segundo")
+    assert not names_a_section("5to u 6to de primaria")
+    assert not names_a_section("1ro e 2do")
+    # A section letter after the second grade still is one.
+    assert names_a_section("1ro y 2do B")
+
+
+def test_a_text_that_names_two_grades_asks_which():
+    from chat.tools.resolve import resolve_grade
+
+    with pytest.raises(Clarify) as asked:
+        resolve_grade(BOTH_STAGES, "1ro y 2do de secundaria")
+    assert asked.value.options == ["Primero de Secundaria"]
+    with pytest.raises(Clarify) as asked:
+        resolve_grade(BOTH_STAGES, "primero o segundo")
+    assert asked.value.options == ["Primero de Primaria", "Primero de Secundaria"]
+    assert resolve_grade(BOTH_STAGES, "1ro de secundaria").grade_long == "Primero de Secundaria"
+
+
+async def test_a_section_sent_as_a_grade_scopes_to_the_section(chat_url: str):
+    """grado="5to B" with no seccion is section 5to B; "2do y 3ro" names two grades and asks."""
+    as_grade = await call(chat_url, "resumen_de_niveles", {"grado": "5to B"})
+    as_section = await call(chat_url, "resumen_de_niveles", {"seccion": "5to B"})
+    two_grades = await call(chat_url, "resumen_de_niveles", {"grado": "2do y 3ro"})
+
+    assert as_grade.result == as_section.result
+    assert "5to B" in json.dumps(as_grade.result, ensure_ascii=False)
+    assert "nombra más de un grado" in two_grades.result["necesita_aclaracion"]
+    assert two_grades.result["opciones"] == ["Segundo de secundaria", "Tercero de secundaria"]
 
 
 def test_a_stage_counts_only_when_the_director_named_it():
