@@ -116,7 +116,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
 
     groups: list[dict[str, Any]] = []
     for b in buckets.values():
-        b["porcentaje_planificado"] = levels.percent(b["planificadas"], b["clases"])
+        b["porcentaje_planificado"] = levels.completion_percent(b["planificadas"], b["clases"])
         groups.append(b)
 
     total_classes = len(class_rows)
@@ -137,7 +137,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             "planificadas": total_planned,
             "solo_borrador": total_draft,
             "sin_plan": total_none,
-            "porcentaje_planificado": levels.percent(total_planned, total_classes),
+            "porcentaje_planificado": levels.completion_percent(total_planned, total_classes),
             "experiencias": total_exps,
             "evidencias_planificadas": total_ev,
             "evidencias_pendientes": total_pend,

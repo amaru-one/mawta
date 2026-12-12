@@ -215,7 +215,9 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     groups: list[dict[str, Any]] = []
     for b in buckets.values():
         b["porcentaje_completado"] = (
-            levels.percent(b["completadas"], b["obligatorias"]) if b["obligatorias"] else 100.0
+            levels.completion_percent(b["completadas"], b["obligatorias"])
+            if b["obligatorias"]
+            else 100.0
         )
         groups.append(b)
 
@@ -234,7 +236,9 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             "obligatorias": total_req,
             "completadas": total_done,
             "pendientes": total_pending,
-            "porcentaje_completado": levels.percent(total_done, total_req) if total_req else 100.0,
+            "porcentaje_completado": levels.completion_percent(total_done, total_req)
+            if total_req
+            else 100.0,
             "total_finales": total_final,
             "total_borradores": total_draft,
         },

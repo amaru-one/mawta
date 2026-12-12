@@ -44,6 +44,23 @@ def percent(part: int, whole: int) -> float:
     return round(100 * part / whole, 1) if whole else 0.0
 
 
+def completion_percent(done: int, required: int) -> float:
+    """How far along something is (conclusions finished, classes planned, attendance taken): like
+    `percent`, one decimal and 0 when nothing is required, but rounding never hides the last
+    pending item nor the first one done. It gives 99.9, not 100.0, while done < required (3,976 of
+    3,977 is not complete, and the period cannot close), and 0.1, not 0.0, once done > 0. A tool
+    that counts nothing required as complete says so itself. Rates and distributions (attendance
+    rate, level shares, logro) keep `percent`."""
+    if not required:
+        return 0.0
+    value = percent(done, required)
+    if done < required and value >= 100.0:
+        return 99.9
+    if done > 0 and value <= 0.0:
+        return 0.1
+    return value
+
+
 def percentages(counts: list[int]) -> dict[str, float]:
     """The share of each level among the levels counted (AD, A, B, C) and porcentaje_logro, the
     share in A or AD (logro esperado or destacado)."""

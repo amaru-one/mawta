@@ -122,7 +122,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
 
     groups: list[dict[str, Any]] = []
     for b in buckets.values():
-        b["porcentaje_clases_con_evidencias"] = levels.percent(
+        b["porcentaje_clases_con_evidencias"] = levels.completion_percent(
             b["clases_con_evidencias"], b["clases"]
         )
         groups.append(b)
@@ -143,7 +143,9 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             "clases": total_classes,
             "clases_con_evidencias": total_with,
             "clases_sin_evidencias": total_without,
-            "porcentaje_clases_con_evidencias": levels.percent(total_with, total_classes),
+            "porcentaje_clases_con_evidencias": levels.completion_percent(
+                total_with, total_classes
+            ),
             "evidencias": total_ev,
             "producciones": sum(g["producciones"] for g in groups),
             "actuaciones": sum(g["actuaciones"] for g in groups),
