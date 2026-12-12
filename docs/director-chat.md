@@ -93,13 +93,21 @@ data (no domain route and no `draft_or_advice` or `missing_data`), and when it s
 `out_of_scope` but the shortcut is vetoed.
 
 The shortcut: a lone `out_of_scope`, on a message with no word of school life (`SCHOOL_WORDS`:
-alumno, docente, sección, grado, carta, reunión, padres…, or a section such as «1B»), after an
+alumno, docente, sección, grado, carta, reunión, padres, the áreas…, or a section such as «1B»)
+or on an explicit injection even if it names the school (`INJECTION_PATTERNS`: ignoring or
+revealing the instructions, a SQL query, credentials of the system or the database), after an
 answer that asked nothing, is answered by the router node itself with the fixed out-of-scope
 phrase and the same events as the tools node's `fuera_de_alcance` (the tool call has input
 `{"origen": "router"}`), so the question bank records `fuera_de_alcance` and no model writes
 anything. In any other case the agent decides, as without a router. Any closing question,
 clarification or offer, vetoes the shortcut on purpose: a short reply to an offer («no, gracias»,
 «sí») names nothing of the school and must not get the out-of-scope phrase.
+
+The router's call is a model call like the agent's: whenever it answered, the router node emits a
+`usage` chunk with its model and tokens, so `chat.messages` saves them with the answer (the
+agent's usage comes after it, so the saved model is the chat's), `chat-eval` counts them from
+the same chunk, and they are in the question's totals in Langfuse. A failed router call reports
+no usage.
 
 With a scoped set, a call to `sin_herramienta` may only mean the model was not shown the tool it
 needed: unless the router said `missing_data`, it is not run and not recorded (so the bank does
@@ -413,7 +421,7 @@ names included; the team approved that.
 
 ## Evaluation
 
-`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 70
+`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 72
 cases: covering all 20 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications,
 very specific questions whose detail must arrive complete, and the copilot's comparisons,
 suggestions and drafts)
@@ -474,7 +482,7 @@ The other chat settings come from the environment and `.env`, as for the app; `-
 (`300`, `5m`) overrides `CHAT_MODEL_TIMEOUT` for a slow local model.
 
 Every run records its latency, its model calls and tokens (`llamadas_modelo`, `tokens_entrada`,
-`tokens_salida`, the router's call included), and the summary gives the latency p50, p90 and
+`tokens_salida`, the router's call included when it answered), and the summary gives the latency p50, p90 and
 maximum (nearest rank) and the median input tokens and model calls per answer.
 `--router`/`--no-router` turn the router on or off whatever `CHAT_ROUTER_ENABLED` says, and
 `--router-model` and `--router-reasoning-effort` replace its settings; the run's name ends with

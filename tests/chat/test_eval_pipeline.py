@@ -199,11 +199,14 @@ async def test_with_the_router_each_run_records_its_route_and_the_summary_its_fi
     assert (short["llamadas_modelo"], short["tokens_entrada"]) == (1, 1100)
     assert failed["router"]["fallback"] == "error:RuntimeError"
     assert failed["router"]["tools"] is None and failed["router"]["hit"] is True
-    assert failed["llamadas_modelo"] == 3, "the failed router call counts as a call"
+    # A failed router returned no usage: only the agent's two calls count, the same as the
+    # tokens production saves in chat.messages.
+    assert failed["llamadas_modelo"] == 2
 
     text = runner.summary(runs)
     assert re.search(r"Latencia: p50 \d+ ms, p90 \d+ ms, máx \d+ ms", text)
-    assert "Por respuesta (mediana): 1100 tokens de entrada, 3 llamadas al modelo" in text
+    # Calls per answer 3, 1 and 2 (the failed router counts none): median 2.
+    assert "Por respuesta (mediana): 1100 tokens de entrada, 2 llamadas al modelo" in text
     assert "Router:" in text
     assert re.search(r"aciertos \(herramientas esperadas montadas\)\s+3/3 \(100\.0 %\)", text)
     assert re.search(r"fallbacks\s+1/3 \(33\.3 %\)\s+\(error:RuntimeError×1\)", text)

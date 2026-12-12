@@ -315,6 +315,18 @@ def build_graph(
             }
             span.result(route)
         writer({"kind": "route", **route})
+        if decision.model:
+            # The router's call is a model call like the agent's: the route saves its tokens in
+            # chat.messages and chat-eval counts them, from this one chunk. The agent's usage
+            # comes later, so the message records the chat's model.
+            writer(
+                {
+                    "kind": "usage",
+                    "model": decision.model,
+                    "input_tokens": decision.input_tokens,
+                    "output_tokens": decision.output_tokens,
+                }
+            )
         if not short_circuit:
             return {"route": route, "tool_names": tool_names}
 
@@ -333,14 +345,6 @@ def build_graph(
                 "input": tool_in,
                 "result": result,
                 "is_error": False,
-            }
-        )
-        writer(
-            {
-                "kind": "usage",
-                "model": decision.model,
-                "input_tokens": decision.input_tokens,
-                "output_tokens": decision.output_tokens,
             }
         )
         writer({"kind": "text", "delta": OUT_OF_SCOPE})

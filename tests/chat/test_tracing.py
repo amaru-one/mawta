@@ -220,6 +220,11 @@ async def test_the_router_is_a_child_span_of_the_question_and_a_fallback_a_warni
     assert "WARNING" not in first
     assert "WARNING" in second and "error:RuntimeError" in second
     assert "Director: ¿Qué secciones tiene mi colegio?" in second, "the digest is its input"
+    # The question's totals count the router's call (900/15) next to the agent's (100/10 and
+    # 150/20); a failed router made no call to count.
+    q1, q2 = (_text(s) for s in questions)
+    assert 'model_calls": 3' in q1 and 'input_tokens": 1150' in q1 and 'output_tokens": 45' in q1
+    assert 'model_calls": 1' in q2 and 'input_tokens": 150' in q2
 
 
 async def test_each_verdict_is_a_guardrail_child_of_the_question(

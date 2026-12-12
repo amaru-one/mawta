@@ -143,10 +143,17 @@ class _LangfuseToolSpan:
 
 
 class _LangfuseRouterSpan:
-    def __init__(self, span: Any) -> None:
+    def __init__(self, span: Any, question: "_LangfuseQuestion") -> None:
         self.span = span
+        self.question = question
 
     def result(self, route: dict[str, Any]) -> None:
+        # The router's call counts in the question's totals like any model turn (its own
+        # generation is recorded by Langfuse's openai wrapper).
+        if route.get("model") or route.get("input_tokens") or route.get("output_tokens"):
+            self.question.model_calls += 1
+            self.question.input_tokens += route.get("input_tokens") or 0
+            self.question.output_tokens += route.get("output_tokens") or 0
         fallback = route.get("fallback")
         if fallback:
             self.span.update(output=route, level="WARNING", status_message=f"fallback: {fallback}")
@@ -179,7 +186,7 @@ class _LangfuseQuestion:
         with self.client.start_as_current_observation(
             as_type="span", name="chat.router", input={"question": question, "recent": recent}
         ) as span:
-            yield _LangfuseRouterSpan(span)
+            yield _LangfuseRouterSpan(span, self)
 
     def verification(self, check: dict[str, Any]) -> None:
         # A verdict takes no time of its own: the observation opens and closes around it.

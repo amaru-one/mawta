@@ -304,11 +304,8 @@ async def ask(
             log.exception("case %s failed", key)
             error = "respuesta_fallida"
         latency_ms = int((time.monotonic() - started) * 1000)
-        if route is not None and not route.get("short_circuit"):
-            # The router's call is no usage chunk unless it answered the question itself.
-            model_calls += 1
-            input_tokens += route.get("input_tokens") or 0
-            output_tokens += route.get("output_tokens") or 0
+        # The router's call arrives as a usage chunk like the agent's (graph.py), so production
+        # (chat.messages) and the evaluation count the same tokens.
         answer = Answer(
             "".join(text),
             calls,

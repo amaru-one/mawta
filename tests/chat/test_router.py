@@ -263,6 +263,36 @@ async def test_out_of_scope_is_answered_by_the_router_without_the_model(
     assert fake_llm.calls[-1][1]["content"] == OUT_OF_SCOPE
 
 
+async def test_the_routers_tokens_are_saved_with_every_answer(
+    chat_client_for: Any, session: Session, fake_llm: FakeLLM, admin: Admin
+):
+    # Not only on the shortcut: chat.messages counts the router's call next to the agent's,
+    # and keeps the chat's model.
+    router = FakeRouter()
+    client = await routed_client(chat_client_for, fake_llm, router)
+    me = await session(ANA)
+    thread = await new_thread(client, me)
+    router.script(decision("niveles_de_logro"))
+    fake_llm.script(tool_turn(name="resumen_de_niveles"), text_turn("Hay niveles en C."))
+
+    await ask(client, me, thread, "¿Cómo vamos en niveles?")
+
+    saved = await (
+        await admin.execute(
+            "select model, input_tokens, output_tokens from chat.messages"
+            " where thread_id = %s and author = 'mawta'",
+            (thread,),
+        )
+    ).fetchone()
+    assert saved is not None
+    # Router 900/15, then the agent's tool turn 100/10 and its answer 150/20.
+    assert (saved["model"], saved["input_tokens"], saved["output_tokens"]) == (
+        "fake-model",
+        900 + 100 + 150,
+        15 + 10 + 20,
+    )
+
+
 @pytest.mark.parametrize(
     ("question", "routes"),
     [
