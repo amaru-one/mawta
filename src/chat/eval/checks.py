@@ -80,14 +80,25 @@ def normalize(text: str) -> str:
 
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
-# A whole number written with thousands separators: "1.094", "1,094", "1 094" (no-break or narrow
-# space). The tools write 1094; the school-wide totals are this large.
-_GROUPED = re.compile(r"(?<!\d)(?<!\d[.,])\d{1,3}(?:[.,\u00a0\u202f]\d{3})+(?!\d|[.,]\d)")
+# A number written with thousands separators: "1.094", "1,094", "1 094" (a plain, no-break or
+# narrow space, as Spanish style allows: \u00ab10 790 notas\u00bb), with or without a decimal part written
+# with the other mark: "2,733.6", "2.733,6", "2 733,6". The tools write 1094 and 2733.6; the
+# school-wide totals are this large. Every group uses the same separator and the first group does
+# not start with 0 ("0.125" is a decimal). A decimal part with the grouping mark ("1.094.5") is no
+# number, and stays as it is.
+_GROUPED = re.compile(
+    r"(?<!\d)(?<!\d[.,])"
+    r"(?P<whole>[1-9]\d{0,2}(?P<sep>[., \u00a0\u202f])\d{3}(?:(?P=sep)\d{3})*)"
+    r"(?P<decimal>(?!(?P=sep))[.,]\d+)?"
+    r"(?!\d|[.,]\d)"
+)
 
 
 def _ungroup(text: str) -> str:
-    """ "1.094 C" -> "1094 C"."""
-    return _GROUPED.sub(lambda m: re.sub(r"\D", "", m.group(0)), text)
+    """ "1.094 C" -> "1094 C"; "2,733.6 min" -> "2733.6 min"; "2.733,6" -> "2733,6"."""
+    return _GROUPED.sub(
+        lambda m: re.sub(r"\D", "", m.group("whole")) + (m.group("decimal") or ""), text
+    )
 
 
 def _numbers(text: str) -> set[str]:
@@ -292,19 +303,46 @@ def _readable(text: str) -> str:
     return " ".join([text, *extra])
 
 
+_PERIOD_KINDS = ("bimestre", "trimestre", "semestre")
+
+
+def _period_spellings(option: str) -> list[str]:
+    """Every spelling of the period an option names, or [] when it names none: "t-ii",
+    "trimestre ii" and "segundo trimestre" all give trimestre ii, t-ii, segundo trimestre."""
+    wanted = normalize(option)
+    for kind in _PERIOD_KINDS:
+        for number in _ROMAN_ORDINAL:
+            variants = _period_variants(f"{kind} {number}")
+            if wanted in variants:
+                return variants
+    return []
+
+
 def _facts(case: Case, answer: Answer) -> CheckResult:
     """Every fact must appear; "a|b" accepts either spelling, and dates and small numbers count
     in any of their usual spellings. A fact that is a number must be a whole number of the text:
-    "20" is not found in "220", and "1094" is found in "1.094"."""
+    "20" is not found in "220", and "1094" is found in "1.094" and "2733.6" in "2,733.6". A fact
+    with an alternative that names a period ("primer|t-i") accepts every spelling of it (T-I,
+    Trimestre I, primer trimestre), as whole words: "Trimestre II" does not name "Trimestre I"."""
     text = _readable(normalize(_ungroup(answer.text)))
     numbers = _numbers(text)
 
     def found(option: str) -> bool:
-        if option.isdigit():
+        if _NUMBER.fullmatch(option):
             return _canonical(option) in numbers
         return normalize(option) in text
 
-    missing = [fact for fact in case.facts if not any(found(o) for o in fact.split("|"))]
+    def names_period(spelling: str) -> bool:
+        return re.search(rf"(?<!\w){re.escape(spelling)}(?!\w)", text) is not None
+
+    def present(fact: str) -> bool:
+        options = fact.split("|")
+        periods = {s for o in options for s in _period_spellings(o)}
+        if periods:
+            options = [o for o in options if normalize(o) not in periods]
+        return any(found(o) for o in options) or any(names_period(s) for s in periods)
+
+    missing = [fact for fact in case.facts if not present(fact)]
     return CheckResult(
         "hechos_presentes", not missing, "faltan: " + ", ".join(missing) if missing else "todos"
     )
@@ -358,11 +396,13 @@ def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
 
 
 def _canonical(number: str) -> str:
-    """ "13,0" and "13.0" are "13"; "1.5" stays "1.5"."""
+    """ "13,0" and "13.0" are "13"; "1.5" stays "1.5"; "07" is "7" (the day of an ISO date such
+    as 2026-12-07, written «7 de diciembre»)."""
     value = number.replace(",", ".")
     if "." in value:
         value = value.rstrip("0").rstrip(".")
-    return value or "0"
+    whole, dot, decimals = value.partition(".")
+    return (whole.lstrip("0") or "0") + dot + decimals
 
 
 def _official_level_names(answer: Answer) -> CheckResult:

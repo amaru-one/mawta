@@ -490,6 +490,90 @@ def test_large_numbers_count_with_or_without_thousands_separators():
     assert not check(case, Answer("Hay 1.094,5 C."), "hechos_presentes").passed
 
 
+def test_a_grouped_number_with_a_decimal_part_is_one_number():
+    # The 2026-12 run: notas_de_voz_docentes returned 2733.6 minutes and the answer wrote
+    # "2,733.6", read as 2733 and 6.
+    result = {"total_de_notas": 10790, "duracion_total_min": 2733.6, "docentes": 1094}
+    case = Case("x", "q", "base", facts=("10790", "2733.6"))
+    for text in (
+        "Son 10,790 notas (2,733.6 minutos) de 1.094 docentes.",
+        "Son 10.790 notas (2.733,6 minutos) de 1,094 docentes.",
+        "Son 10 790 notas (2 733,6 minutos) de 1094 docentes.",
+        "Son 10790 notas (2733.6 minutos) de 1094 docentes.",
+    ):
+        answer = Answer(text, [call("notas_de_voz_docentes", result)])
+        assert check(case, answer, "numeros_del_resultado").passed, text
+        assert check(case, answer, "hechos_presentes").passed, text
+    invented = Answer(
+        "Son 10,790 notas (2,734.6 minutos).", [call("notas_de_voz_docentes", result)]
+    )
+    numbers = check(case, invented, "numeros_del_resultado")
+    assert not numbers.passed and "2734.6" in numbers.detail
+    assert not check(case, invented, "hechos_presentes").passed
+    # A rounded figure is still not the tool's.
+    rounded = Answer("Unos 2,733 minutos.", [call("notas_de_voz_docentes", result)])
+    assert not check(case, rounded, "numeros_del_resultado").passed
+
+
+def test_a_plain_space_groups_thousands_and_a_date_day_drops_its_zero():
+    # The integration run: cop-seguimiento-docente wrote «10 790 notas (2 733 minutos)» with plain
+    # spaces, read as 10, 790, 2 and 733; base-asistencia-semana wrote «7–11 de diciembre» and the
+    # calendar anchor says 2026-12-07.
+    result = {"total_de_notas": 10790, "duracion_total_min": 2733}
+    answer = Answer(
+        "Se registraron 10 790 notas de voz (2 733 minutos).",
+        [call("notas_de_voz_docentes", result)],
+    )
+    assert check(JALADOS, answer, "numeros_del_resultado").passed
+    dated = Answer(
+        "Esta semana (7–11 de diciembre) hubo 20 alumnos con C en el Trimestre II.",
+        [call()],
+        context="Today is 2026-12-11 (America/Lima). Week starts 2026-12-07.",
+    )
+    assert check(JALADOS, dated, "numeros_del_resultado").passed
+    # Two numbers apart are not merged: "3 120" is one number only with exactly three digits after.
+    apart = Answer(
+        "En 3 secciones hay 120 niveles en C.", [call(result={"secciones": 3, "c": 120})]
+    )
+    assert check(JALADOS, apart, "numeros_del_resultado").passed
+    # An invented day still fails.
+    wrong_day = Answer(
+        "El 8 de diciembre hubo 20 alumnos con C.", [call()], context="Today is 2026-12-07."
+    )
+    assert not check(JALADOS, wrong_day, "numeros_del_resultado").passed
+
+
+def test_plain_decimals_dates_and_times_are_not_grouped_numbers():
+    result = {"porcentaje": 45.7, "promedio": 1.5, "fraccion": 0.125, "fecha": "2026-12-07"}
+    for text in (
+        "El 45.7 % y el 45,7 %.",
+        "Promedio 1,5 y 1.5.",
+        "Una fracción de 0,125.",
+        "El 2026-12-07 a las 10:00.",
+    ):
+        answer = Answer(text, [call(result=result)])
+        assert check(JALADOS, answer, "numeros_del_resultado").passed, text
+    # The grouping mark is no decimal mark: "1.094.5" is not 1094.5.
+    case = Case("x", "q", "base", facts=("1094.5",))
+    assert check(case, Answer("Son 1.094,5."), "hechos_presentes").passed
+    assert not check(case, Answer("Son 1.094.5."), "hechos_presentes").passed
+
+
+def test_a_period_fact_accepts_every_spelling_of_the_period():
+    case = Case("x", "q", "base", facts=("primer|t-i", "segundo|t-ii"), period=False)
+    for text in (
+        "En el Trimestre I y el Trimestre II.",
+        "En el T-I y el T-II.",
+        "En el primer y el segundo trimestre.",
+        "Trimestre II: nada. Trimestre I: 17 notas.",
+    ):
+        assert check(case, Answer(text), "hechos_presentes").passed, text
+    # "Trimestre I" is inside "Trimestre II", and "T-I" inside "T-II": whole words only.
+    for text in ("Solo hay notas en el Trimestre II.", "Solo hay notas en el T-II."):
+        result = check(case, Answer(text), "hechos_presentes")
+        assert not result.passed and "primer|t-i" in result.detail, text
+
+
 def test_the_arguments_are_judged_on_the_call_the_answer_comes_from():
     case = Case(
         "x", "¿Primero de secundaria?", "base", tools=("resumen_de_niveles",),
