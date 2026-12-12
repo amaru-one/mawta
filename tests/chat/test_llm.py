@@ -334,6 +334,15 @@ async def test_the_router_gets_its_own_client_with_no_retry():
     assert router.model._reasoning_effort == "none"  # pyright: ignore[reportPrivateUsage]
 
 
+async def test_the_router_honours_the_chat_quantizations():
+    # On OpenRouter the router must not land on an fp4/int4 provider the chat model avoids.
+    service = await _service(chat_router_enabled=True, chat_quantizations=["fp8", "fp16", "bf16"])
+    router = service.router
+    assert isinstance(router, ModelRouter) and isinstance(router.model, OpenAICompat)
+    quantizations = router.model._quantizations  # pyright: ignore[reportPrivateUsage]
+    assert quantizations == ("fp8", "fp16", "bf16")
+
+
 async def test_a_router_without_a_configured_provider_is_left_out(
     caplog: pytest.LogCaptureFixture,
 ):

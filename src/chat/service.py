@@ -147,8 +147,15 @@ class ChatService:
                     client_cls=client_cls,
                     max_retries=0,
                 )
+                # The router honours CHAT_QUANTIZATIONS like the chat model: on OpenRouter it is
+                # served only at those precisions, never by an fp4/int4 provider.
                 self.router = ModelRouter(
-                    OpenAICompat(router_ref, client, cfg.chat_router_reasoning_effort)
+                    OpenAICompat(
+                        router_ref,
+                        client,
+                        cfg.chat_router_reasoning_effort,
+                        quantizations=cfg.chat_quantizations,
+                    )
                 )
         if self.llm is None or not cfg.langgraph_database_url:
             return

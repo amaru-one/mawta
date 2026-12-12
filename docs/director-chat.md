@@ -369,7 +369,7 @@ partial answers, and draft `Case(...)` snippets for `src/chat/eval/bank.py`.
 | `CHAT_MAX_QUESTIONS_PER_DAY` | Default 0 (no limit): questions per director and school day |
 | `CHAT_MAX_TOKENS` | Default 16000 |
 | `CHAT_ROUTER_ENABLED` | Default `false`. The router in front of the agent (see The graph) |
-| `CHAT_ROUTER_MODEL` | `provider:model` of the router; empty uses `CHAT_MODEL`. Without a configured provider the chat answers without a router, with a warning |
+| `CHAT_ROUTER_MODEL` | `provider:model` of the router; empty uses `CHAT_MODEL`. Without a configured provider the chat answers without a router, with a warning. The router honours `CHAT_QUANTIZATIONS` like the chat model, so on OpenRouter it is never served by a provider at another precision |
 | `CHAT_ROUTER_REASONING_EFFORT` | Default `none`: the router fills a small schema and must not spend its 512 tokens reasoning |
 | `CHAT_ROUTER_TIMEOUT` | Default `30s`: the whole router call, which takes no retry. Past it every tool is mounted |
 | `CHAT_VERIFIER_ENABLED` | Default `false`. The verifier of the final answer and its one repair call (see The graph) |
