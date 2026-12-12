@@ -54,6 +54,12 @@ class Answer:
     earlier_calls: list[ToolCall] = field(default_factory=list)
     # Calendar anchor passed in the system prompt (today's date / active year).
     context: str = ""
+    # The router's route for the question (the graph's "route" chunk), None without a router.
+    route: dict[str, Any] | None = None
+    # Every model call of the answer, the router's included, and their tokens.
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 @dataclass(frozen=True)

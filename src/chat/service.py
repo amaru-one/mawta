@@ -4,23 +4,33 @@ on questions answered at once.
 The chat is available when it has a model (CHAT_MODEL, or one handed in by the tests) and its
 memory (LANGGRAPH_DATABASE_URL). Without them the app runs anyway: listing and managing chats
 works, asking answers chat_unavailable.
+
+With CHAT_ROUTER_ENABLED, each question goes through the router first (chat/router.py), on
+CHAT_ROUTER_MODEL or the chat's own model. A router whose provider is not configured is left out
+with a warning: the chat answers without it.
 """
 
 import asyncio
+import logging
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from openai import AsyncOpenAI
 
 from agent.llm.embeddings import Embedder, build_embedder
-from agent.llm.providers import client_for
+from agent.llm.openai_compat import OpenAICompat
+from agent.llm.providers import client_for, configured
 from chat.graph import build_graph
 from chat.llm import LLM, OpenAICompatLLM
+from chat.router import ModelRouter, Router
 from chat.tools import ToolDeps
 from chat.tracing import LangfuseTracer, NoTracer, Tracer, traced_openai_client
 from errors import AppError
 from settings import Settings
+
+log = logging.getLogger("mawta.chat")
 
 # Shutdown waits for the answers in flight one model timeout (CHAT_MODEL_TIMEOUT) plus this.
 DRAIN_MARGIN = 10.0
@@ -64,6 +74,8 @@ class ChatService:
     # The voice-note search's embeddings model (EMBEDDING_MODEL), or one a test hands in. None:
     # buscar_en_notas_de_voz searches by words only.
     embedder: Embedder | None = None
+    # The router (CHAT_ROUTER_MODEL), or one a test hands in. Used only with CHAT_ROUTER_ENABLED.
+    router: Router | None = None
     # Questions being answered now. The app runs on one event loop and nothing awaits between
     # the check and the increment, so a plain counter is enough.
     answering: int = field(default=0, init=False)
@@ -91,19 +103,19 @@ class ChatService:
             )
             stack.callback(langfuse.shutdown)
             self.tracer = langfuse
+        # With Langfuse, the openai client is its drop-in subclass: each model call becomes
+        # a generation under the question's span.
+        client_cls: type[AsyncOpenAI] = (
+            traced_openai_client() if isinstance(self.tracer, LangfuseTracer) else AsyncOpenAI
+        )
         if self.llm is None and cfg.chat_ready():
             ref = cfg.chat_model_ref()
             assert ref is not None
-            # With Langfuse, the openai client is its drop-in subclass: each model call becomes
-            # a generation under the question's span. The timeout bounds each network operation
-            # of a model call (the longest silence from the model), not the whole call.
-            client_cls = traced_openai_client() if isinstance(self.tracer, LangfuseTracer) else None
+            # The timeout bounds each network operation of a model call (the longest silence
+            # from the model), not the whole call.
             self.llm = OpenAICompatLLM(
                 client_for(
-                    ref,
-                    cfg.endpoints(),
-                    timeout=cfg.chat_model_timeout,
-                    **({"client_cls": client_cls} if client_cls is not None else {}),
+                    ref, cfg.endpoints(), timeout=cfg.chat_model_timeout, client_cls=client_cls
                 ),
                 ref,
                 max_tokens=cfg.chat_max_tokens,
@@ -118,6 +130,25 @@ class ChatService:
                 cfg.embedding_timeout,
                 cfg.embedding_query_prefix,
             )
+        if cfg.chat_router_enabled and self.router is None:
+            router_ref = cfg.chat_router_model_ref()
+            if router_ref is None or not configured(router_ref, cfg.endpoints()):
+                log.warning(
+                    "CHAT_ROUTER_ENABLED, but the router's model (CHAT_ROUTER_MODEL or "
+                    "CHAT_MODEL) has no configured provider: the chat answers without a router"
+                )
+            else:
+                # No retry: a router that fails mounts every tool instead (fail-open).
+                client = client_for(
+                    router_ref,
+                    cfg.endpoints(),
+                    timeout=cfg.chat_router_timeout,
+                    client_cls=client_cls,
+                    max_retries=0,
+                )
+                self.router = ModelRouter(
+                    OpenAICompat(router_ref, client, cfg.chat_router_reasoning_effort)
+                )
         if self.llm is None or not cfg.langgraph_database_url:
             return
         saver = await stack.enter_async_context(
@@ -126,7 +157,13 @@ class ChatService:
         # Creates LangGraph's own tables in schema langgraph the first time.
         await saver.setup()
         self.saver = saver
-        self.graph = build_graph(self.llm, cfg.chat_max_model_calls, saver)
+        self.graph = build_graph(
+            self.llm,
+            cfg.chat_max_model_calls,
+            saver,
+            router=self.router if cfg.chat_router_enabled else None,
+            router_timeout=cfg.chat_router_timeout,
+        )
 
     def tool_deps(self) -> ToolDeps:
         """What the tools get besides the database, for each question's graph config."""

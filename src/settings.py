@@ -127,6 +127,14 @@ class Settings(BaseSettings):
     chat_model_timeout: Duration = 120.0
     # Model calls per question (each tool round is one more call).
     chat_max_model_calls: int = 8
+    # The chat's router (chat/router.py): one short model call per question that mounts only the
+    # tools and prompt sections the question needs. Off by default. CHAT_ROUTER_MODEL is
+    # "provider:model" like CHAT_MODEL; empty uses CHAT_MODEL. CHAT_ROUTER_TIMEOUT bounds the
+    # whole call; past it, or on any failure, every tool is mounted (fail-open).
+    chat_router_enabled: bool = False
+    chat_router_model: str = ""
+    chat_router_reasoning_effort: str = "none"
+    chat_router_timeout: Duration = 30.0
     # Questions answered at the same time; one more answers chat_busy. The chat shares this
     # process with the whole app, so it must not take all its memory.
     chat_max_concurrent: int = 3
@@ -153,6 +161,7 @@ class Settings(BaseSettings):
         "redaction_agent_reasoning_effort",
         "conclusions_agent_reasoning_effort",
         "chat_reasoning_effort",
+        "chat_router_reasoning_effort",
     )
     @classmethod
     def _reasoning_effort(cls, value: str) -> str:
@@ -179,6 +188,7 @@ class Settings(BaseSettings):
         "redaction_agent_model",
         "conclusions_agent_model",
         "chat_model",
+        "chat_router_model",
         "embedding_model",
     )
     @classmethod
@@ -193,6 +203,8 @@ class Settings(BaseSettings):
             raise ValueError("CHAT_MODEL needs LANGGRAPH_DATABASE_URL (the chat's memory)")
         if self.chat_model_timeout <= 0:
             raise ValueError("CHAT_MODEL_TIMEOUT must be more than 0")
+        if self.chat_router_timeout <= 0:
+            raise ValueError("CHAT_ROUTER_TIMEOUT must be more than 0")
         if self.chat_max_concurrent < 1:
             raise ValueError("CHAT_MAX_CONCURRENT must be at least 1")
         if self.chat_max_questions_per_day < 0:
@@ -222,6 +234,12 @@ class Settings(BaseSettings):
 
     def chat_model_ref(self) -> ModelRef | None:
         return parse(self.chat_model) if self.chat_model else None
+
+    def chat_router_model_ref(self) -> ModelRef | None:
+        """The router's model: CHAT_ROUTER_MODEL, or the chat's own when it is empty."""
+        if self.chat_router_model:
+            return parse(self.chat_router_model)
+        return self.chat_model_ref()
 
     def chat_ready(self) -> bool:
         """The chat has a model and its provider has what it needs."""

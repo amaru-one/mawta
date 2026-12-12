@@ -6,7 +6,8 @@ The chat talks to a small Tracer interface, so the rest of the code never import
 - LangfuseTracer sends to Langfuse Cloud (or any instance LANGFUSE_HOST names). The model calls
   themselves are recorded by Langfuse's wrapper of the openai client (see service.py), nested
   under the question's span because that span is the current OpenTelemetry context while the
-  graph runs.
+  graph runs. The router's call (CHAT_ROUTER_ENABLED) nests the same way under its own span,
+  chat.router, a child of the question's.
 
 Tests use a recording tracer of their own against this same interface.
 """
@@ -31,6 +32,10 @@ class QuestionTrace(Protocol):
 
     def tool(self, name: str, tool_input: Any) -> AbstractContextManager["ToolSpan"]: ...
 
+    def router(self, question: str, recent: str) -> AbstractContextManager["RouterSpan"]:
+        """The router's call for this question (chat/router.py), with what it decided."""
+        ...
+
     def model_turn(self, turn: ModelTurn) -> None: ...
 
     def finish(
@@ -40,6 +45,13 @@ class QuestionTrace(Protocol):
 
 class ToolSpan(Protocol):
     def result(self, result: Any, is_error: bool) -> None: ...
+
+
+class RouterSpan(Protocol):
+    def result(self, route: dict[str, Any]) -> None:
+        """The route the graph took: the router's decision, the tools mounted and why. A route
+        with a fallback is a warning: the router failed and every tool was mounted."""
+        ...
 
 
 class Tracer(Protocol):
@@ -65,11 +77,19 @@ class _NoToolSpan:
         return None
 
 
+class _NoRouterSpan:
+    def result(self, route: dict[str, Any]) -> None:
+        return None
+
+
 class _NoQuestion:
     trace_id: str | None = None
 
     def tool(self, name: str, tool_input: Any) -> AbstractContextManager[ToolSpan]:
         return nullcontext(_NoToolSpan())
+
+    def router(self, question: str, recent: str) -> AbstractContextManager[RouterSpan]:
+        return nullcontext(_NoRouterSpan())
 
     def model_turn(self, turn: ModelTurn) -> None:
         return None
@@ -110,6 +130,18 @@ class _LangfuseToolSpan:
         self.span.update(output=result, level="ERROR" if is_error else None)
 
 
+class _LangfuseRouterSpan:
+    def __init__(self, span: Any) -> None:
+        self.span = span
+
+    def result(self, route: dict[str, Any]) -> None:
+        fallback = route.get("fallback")
+        if fallback:
+            self.span.update(output=route, level="WARNING", status_message=f"fallback: {fallback}")
+        else:
+            self.span.update(output=route)
+
+
 class _LangfuseQuestion:
     def __init__(self, client: Any, span: Any) -> None:
         self.client = client
@@ -129,6 +161,13 @@ class _LangfuseQuestion:
             as_type="tool", name=name, input=tool_input
         ) as span:
             yield _LangfuseToolSpan(span)
+
+    @contextmanager
+    def router(self, question: str, recent: str) -> Iterator[RouterSpan]:
+        with self.client.start_as_current_observation(
+            as_type="span", name="chat.router", input={"question": question, "recent": recent}
+        ) as span:
+            yield _LangfuseRouterSpan(span)
 
     def model_turn(self, turn: ModelTurn) -> None:
         # The call itself (prompt, completion, usage) is the generation Langfuse's openai

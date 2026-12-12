@@ -3,6 +3,7 @@
     uv run chat-eval --model openrouter:qwen/qwen3-30b-a3b-instruct-2507
     uv run chat-eval --model local:qwen3.8-27b-6bit --reasoning-effort none --repeat 1
     uv run chat-eval --model local:x --case base-jalados --case adv-asistencia --no-langfuse
+    uv run chat-eval --model local:x --router --router-model local:y --repeat 1
 
 It creates a throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` from
 the mawta-demo checkout), runs every case through the chat graph `--repeat` times, prints the
@@ -11,7 +12,10 @@ repetition, a trace per answer and a score per check.
 
 Settings come from the environment and `.env` as for the app (OPENROUTER_API_KEY, LOCAL_LLM_URL,
 LANGFUSE_*, CHAT_MODEL_TIMEOUT); the database ones are replaced by the throwaway database.
-`--model-timeout` overrides CHAT_MODEL_TIMEOUT for a slow local model.
+`--model-timeout` overrides CHAT_MODEL_TIMEOUT for a slow local model. `--router`/`--no-router`
+turn the chat's router on or off whatever CHAT_ROUTER_ENABLED says, `--router-model` and
+`--router-reasoning-effort` replace CHAT_ROUTER_MODEL and CHAT_ROUTER_REASONING_EFFORT; the run's
+name says whether the router ran.
 """
 
 import argparse
@@ -38,6 +42,22 @@ def _parser() -> argparse.ArgumentParser:
         default=None,
         help="como CHAT_MODEL_TIMEOUT (300, 5m): el silencio máximo del modelo en una llamada; "
         "sin él, el de CHAT_MODEL_TIMEOUT o 120 s",
+    )
+    p.add_argument(
+        "--router",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="enciende o apaga el router del chat; sin la opción, lo que diga CHAT_ROUTER_ENABLED",
+    )
+    p.add_argument(
+        "--router-model",
+        default="",
+        help='"proveedor:modelo" del router, como CHAT_ROUTER_MODEL (vacío: el del chat)',
+    )
+    p.add_argument(
+        "--router-reasoning-effort",
+        default=None,
+        help="como CHAT_ROUTER_REASONING_EFFORT (por defecto none)",
     )
     p.add_argument(
         "--demo",
@@ -79,6 +99,12 @@ def eval_settings(args: argparse.Namespace, db: runner.EvalDatabase) -> Settings
     overrides: dict[str, Any] = {}
     if args.model_timeout is not None:
         overrides["chat_model_timeout"] = args.model_timeout
+    if args.router is not None:
+        overrides["chat_router_enabled"] = args.router
+    if args.router_model:
+        overrides["chat_router_model"] = args.router_model
+    if args.router_reasoning_effort is not None:
+        overrides["chat_router_reasoning_effort"] = args.router_reasoning_effort
     return Settings(  # pyright: ignore[reportCallIssue]
         database_url=db.app_url,
         admin_database_url=db.admin_url,
@@ -88,6 +114,16 @@ def eval_settings(args: argparse.Namespace, db: runner.EvalDatabase) -> Settings
         worker_enabled=False,
         **overrides,
     )
+
+
+def run_suffix(settings: Settings) -> str:
+    """What the run's name adds to say which pieces ran: the router, and its model when it is
+    not the chat's."""
+    if not settings.chat_router_enabled:
+        return " · sin router"
+    if settings.chat_router_model and settings.chat_router_model != settings.chat_model:
+        return f" · router {settings.chat_router_model}"
+    return " · router"
 
 
 def run(argv: list[str] | None = None) -> int:
@@ -108,6 +144,8 @@ def run(argv: list[str] | None = None) -> int:
     db = runner.EvalDatabase.create(args.admin_url, Path(args.demo))
     try:
         settings = eval_settings(args, db)
+        run_name += run_suffix(settings)
+        print(f"corrida «{run_name}»")
         if settings.langfuse_ready() and not args.no_langfuse:
             print(f"Langfuse: dataset {runner.DATASET}, corrida «{run_name}»")
         else:

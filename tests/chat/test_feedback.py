@@ -20,12 +20,20 @@ class _FakeToolSpan:
         return None
 
 
+class _FakeRouterSpan:
+    def result(self, route: dict[str, Any]) -> None:
+        return None
+
+
 class _FakeQuestion:
     def __init__(self, trace_id: str) -> None:
         self.trace_id = trace_id
 
     def tool(self, name: str, tool_input: Any):
         return nullcontext(_FakeToolSpan())
+
+    def router(self, question: str, recent: str):
+        return nullcontext(_FakeRouterSpan())
 
     def model_turn(self, turn: Any) -> None:
         return None

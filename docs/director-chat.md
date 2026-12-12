@@ -37,6 +37,73 @@ them or accepts an offered next step, and never writes Markdown tables (the UI d
 them; the tool's block does that job). It writes only Spanish, with no English words, keeping
 literal identifiers and names as they are.
 
+## The graph
+
+`src/chat/graph.py` builds the LangGraph graph:
+
+```text
+START → [router] → agent | END (out of scope)
+agent → tools | END
+tools → agent | END (fuera_de_alcance)
+```
+
+Without the router (`CHAT_ROUTER_ENABLED=false`, the default) the graph starts at the agent, as
+it always did. The route (`src/chat/routes.py`) and `chat-eval` build each question's input and
+config with the same helpers (`question_input`, `question_config`), so they cannot drift apart.
+The config carries the school (`SchoolContext`), and the agent builds the system prompt from it.
+
+**The router** (`src/chat/router.py`) is one short structured call per question, on
+`CHAT_ROUTER_MODEL` (or the chat's model), before the agent. It sees the question and a digest of
+the last two turns (`recent_turns`, about 1,500 characters at most: what the director asked, the
+tools that ran with their filters and whether one asked to clarify, and the start and end of the
+assistant's answer, never a tool's result), and answers with 1 or 2 routes, a response mode
+(`precise`, `broad`, `specific_detail`, `draft` or `clarify`) and whether the question asks for
+suggestions. The base tools (`datos_del_colegio`, `fuera_de_alcance`, `sin_herramienta`) are always
+mounted. The domain routes cover the 20 data tools, with overlaps:
+
+| Route | Tools |
+|---|---|
+| `niveles_de_logro` | resumen_de_niveles, comparar_periodos, evolucion_temporal, alumnos_con_c, riesgo_por_competencia, proyeccion_de_promocion |
+| `alumno` | historial_del_alumno, ficha_integral_alumno, alumnos_con_c, estado_de_conclusiones, asistencia, notas_de_voz_docentes, buscar_en_notas_de_voz |
+| `trabajo_docente` | participacion_docentes, avance_de_planificacion, experiencias_y_criterios, cobertura_de_evaluaciones, sesiones_de_clase, notas_de_voz_docentes |
+| `notas_de_voz` | notas_de_voz_docentes, buscar_en_notas_de_voz, participacion_docentes, ficha_integral_alumno |
+| `asistencia_y_sesiones` | asistencia, sesiones_de_clase, evolucion_temporal, estado_cierre_periodo |
+| `cierre_e_inclusion` | estado_cierre_periodo, estado_de_conclusiones, cobertura_de_evaluaciones, seguimiento_inclusion, avance_de_planificacion |
+
+The control routes are `follow_up`, `draft_or_advice`, `missing_data` and `out_of_scope`. The
+router's prompt is built from each route's tools' `topic`, so it follows the registry. A test
+checks that every data tool is in a route and that every case of the question bank fits in at
+most two routes.
+
+The agent then gets the base tools and the chosen routes' tools, in the registry's order, and a
+prompt scoped to them (`build_system_prompt(school, tools=…, mode=…)`): the list of what it can
+look up names only those tools, the voice-notes section goes only with a voice-note tool, a short
+line says how the question reads, and every hard rule stays. A follow-up, or an answer to a
+question of the assistant (its last answer ended in «?»), adds the routes of the data tools the
+earlier turn used, read from the history; nothing else crosses questions. Every tool and the full
+prompt, the same text as without a router, are mounted when the router fails (an error, an
+answer outside its schema, or `CHAT_ROUTER_TIMEOUT`: it fails open, with no retry, and logs a
+warning), when it picks more than two domain routes, when it picks only control routes that need
+data (no domain route and no `draft_or_advice` or `missing_data`), and when it says
+`out_of_scope` but the shortcut is vetoed.
+
+The shortcut: a lone `out_of_scope`, on a message with no word of school life (`SCHOOL_WORDS`:
+alumno, docente, sección, grado, carta, reunión, padres…, or a section such as «1B»), after an
+answer that asked nothing, is answered by the router node itself with the fixed out-of-scope
+phrase and the same events as the tools node's `fuera_de_alcance` (the tool call has input
+`{"origen": "router"}`), so the question bank records `fuera_de_alcance` and no model writes
+anything. In any other case the agent decides, as without a router.
+
+With a scoped set, a call to `sin_herramienta` may only mean the model was not shown the tool it
+needed: unless the router said `missing_data`, it is not run and not recorded (so the bank does
+not mark `necesita_tool`); the model reads a note and gets every tool and the full prompt on its
+next turn. A tool the agent was not shown still runs if it calls it: the tools run from the
+registry.
+
+The router node streams a `route` chunk (the decision, the tools mounted, why the full set was
+used, the shortcut, the widening, its model, latency and tokens) that the route ignores: protocol
+v1 does not change.
+
 ## Where its limits are enforced
 
 | Limit | How |
@@ -254,6 +321,10 @@ partial answers, and draft `Case(...)` snippets for `src/chat/eval/bank.py`.
 | `CHAT_MAX_MODEL_CALLS` | Default 8, so an answer can chain several tool rounds. Each tool round is one more call |
 | `CHAT_MAX_QUESTIONS_PER_DAY` | Default 0 (no limit): questions per director and school day |
 | `CHAT_MAX_TOKENS` | Default 16000 |
+| `CHAT_ROUTER_ENABLED` | Default `false`. The router in front of the agent (see The graph) |
+| `CHAT_ROUTER_MODEL` | `provider:model` of the router; empty uses `CHAT_MODEL`. Without a configured provider the chat answers without a router, with a warning |
+| `CHAT_ROUTER_REASONING_EFFORT` | Default `none`: the router fills a small schema and must not spend its 512 tokens reasoning |
+| `CHAT_ROUTER_TIMEOUT` | Default `30s`: the whole router call, which takes no retry. Past it every tool is mounted |
 | `CHAT_MODEL_TIMEOUT` | Default `120s` (also `300`, `5m`). The openai SDK applies it to each network operation of a model call, not to the whole call: connecting, sending, waiting for the response headers and every read of the stream. So it is the longest the model may stay silent, before its first token (prefill of the system prompt, the tool schemas and the history) or between two chunks; a long answer that keeps streaming is never cut. A timeout before the response headers is retried once; one in the middle of the stream is not, and the answer ends in `respuesta_fallida`. Raise it for a slow local model. Shutdown waits for the answers in flight this long plus 10 seconds |
 | `EMBEDDING_MODEL` | `provider:model` of an OpenAI-compatible embeddings model for `buscar_en_notas_de_voz` (for example `local:<model>` on castle's llama-swap). Empty: notes are not embedded and the search uses words only |
 | `EMBEDDING_QUERY_PREFIX` | Text put before the director's question only (instruction-tuned embedding models such as Qwen3-Embedding want one). Default empty |
@@ -272,7 +343,11 @@ id>`) as its session and the director as its user:
 - each model call is a generation, recorded by Langfuse's wrapper of the `openai` client
   (`src/chat/tracing.py`, `traced_openai_client`): messages, tools, completion and usage;
 - each tool run is a child span named after the tool, with its arguments as input and what the
-  model read as output (level `ERROR` when the tool failed).
+  model read as output (level `ERROR` when the tool failed);
+- with the router on, its call is the child span `chat.router`, with the question and the digest
+  of earlier turns as input and the route as output (level `WARNING` when it failed and every
+  tool was mounted); its model call is a generation under it. The question's span keeps the base
+  system prompt; the generations show the scoped one each call got.
 
 Without the three variables nothing is configured and nothing leaves the process: the chat uses
 the plain `openai` client and a tracer that does nothing. Traces contain the school's data,
@@ -292,7 +367,9 @@ throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` 
 Every expected value in the bank was read from the demo's data (the whole school, primaria and
 secundaria) through the tools, and checked against a separate count over the base tables and
 against `PERFILES.md`; the copilot cases carry no number facts, only tools, arguments and the
-rules. The checks are code, pass or fail (`src/chat/eval/checks.py`): the answer arrived (no
+rules. The checks are code, pass or fail (`src/chat/eval/checks.py`; the rules on the text
+itself, numbers, tables, level names and people, are in `src/chat/answer_rules.py`, which the
+chat can share): the answer arrived (no
 error block, not empty, not the text of the limit of model calls); one of the expected tools
 was called, alone or chained with others, and no scope tool nobody expected; no filters nobody
 asked for (a filter whose value came out of an earlier result of the same answer is a closer
@@ -338,6 +415,19 @@ results; `--case` and `--category` narrow the bank; `--keep-db` leaves the datab
 The other chat settings come from the environment and `.env`, as for the app; `--model-timeout`
 (`300`, `5m`) overrides `CHAT_MODEL_TIMEOUT` for a slow local model.
 
+Every run records its latency, its model calls and tokens (`llamadas_modelo`, `tokens_entrada`,
+`tokens_salida`, the router's call included), and the summary gives the latency p50, p90 and
+maximum (nearest rank) and the median input tokens and model calls per answer.
+`--router`/`--no-router` turn the router on or off whatever `CHAT_ROUTER_ENABLED` says, and
+`--router-model` and `--router-reasoning-effort` replace its settings; the run's name ends with
+the combination (« · router», « · sin router»). With the router, each run's `router` in `--json`
+carries the route plus `hit` (every tool the case expects was mounted; the full set always is),
+`false_out_of_scope` (the router named `out_of_scope` for a question in scope), `mode_expected`
+(`clarify` for a clarification case, `precise` or `broad` for a case with that word limit) and
+`suggestions_expected`, and the summary adds a Router block: hits, fallbacks and their reasons,
+full sets by policy, right shortcuts and false `out_of_scope`, mode and suggestion hits, the
+widenings, the median of tools mounted and the router's latency p50 and p90.
+
 ## Tests
 
 `tests/chat/` runs against its own database: the test school plus `tests/fixtures_levels.py`, two
@@ -355,4 +445,11 @@ terms of achievement levels. A scripted fake replaces the model, so no test call
   student with its periods. `tests/test_voice_note_embeddings.py` covers the worker job, the
   sweep's hook, the discard, the backfill and the settings.
 - `test_tracing.py`: nothing is sent without `LANGFUSE_*`; with Langfuse (an in-memory exporter,
-  no network), the trace carries the prompt, the tools, the answer and the totals.
+  no network), the trace carries the prompt, the tools, the answer and the totals, and the
+  router's span is a child of the question's.
+- `test_router.py` (a scripted router, through HTTP) and `test_router_unit.py`: the tools and
+  prompt each route mounts, follow-ups and answers to clarifications, the shortcut and its veto,
+  failing open, the widening after `sin_herramienta`, the router off; `ModelRouter` on a scripted
+  model, the schema, the digest of earlier turns and the routes' catalog against the bank.
+- `test_prompt_scoping.py` and `test_answer_rules.py`: the scoped prompt (the full one byte for
+  byte without tools) and the shared text rules the checks wrap.

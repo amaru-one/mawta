@@ -334,6 +334,8 @@ async def _answer(
                         await events.put(
                             to_sse(event("error", codigo=chunk["codigo"], mensaje=chunk["mensaje"]))
                         )
+                    # Any other kind (the router's "route") is for the trace and the
+                    # evaluation: protocol v1 does not carry it.
             except Exception:
                 log.exception("answering thread %s failed", thread_id)
                 flush_text()

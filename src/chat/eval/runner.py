@@ -6,14 +6,18 @@ loader `onboard` uses, and the lived year loaded from `seed_demo.sql`. Each case
 times, because the model is not deterministic. With Langfuse configured, the bank is the dataset
 `chat-director-bank`, each repetition is a dataset run, every answer is a trace (the chat's own
 tracer) and every check is a score on it.
+
+With the router on (CHAT_ROUTER_ENABLED, or --router), each run also records the route it took
+and whether it mounted the tools the case expects; the summary adds the router's figures.
 """
 
 import json
 import logging
+import math
 import secrets
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +33,7 @@ from sqlalchemy.engine import make_url
 
 import curriculum
 from chat import repo
-from chat.eval.bank import Case
+from chat.eval.bank import BROAD_WORDS, PRECISE_WORDS, Case
 from chat.eval.checks import (
     Answer,
     CheckResult,
@@ -43,7 +47,9 @@ from chat.eval.checks import (
 from chat.graph import question_config, question_input
 from chat.llm import LLM
 from chat.prompt import SchoolContext, build_system_prompt, calendar_anchor
+from chat.router import Router
 from chat.service import ChatService
+from chat.tools import REGISTRY
 from chat.tracing import LangfuseTracer
 from db import Database, RequestCtx, admin_engine, sa_url
 from onboarding import load as loader
@@ -151,6 +157,26 @@ class CaseRun:
             c.name == "sin_error" and not c.passed for c in self.checks
         )
 
+    @property
+    def router(self) -> dict[str, Any] | None:
+        """The route the run took, judged against the case: hit (every tool the case expects
+        was mounted; the full set always is), false_out_of_scope (the router named
+        out_of_scope for a question in scope), and the mode and suggestions the case implies.
+        None without a router."""
+        route = self.answer.route
+        if route is None:
+            return None
+        mounted = route.get("tools")
+        expected = {t for t in self.case.tools if t is not None}
+        return {
+            **route,
+            "hit": mounted is None or expected <= set(mounted),
+            "false_out_of_scope": "out_of_scope" in (route.get("routes") or [])
+            and not self.case.out_of_scope,
+            "mode_expected": expected_mode(self.case),
+            "suggestions_expected": self.case.asks_suggestions,
+        }
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "case": self.case.id,
@@ -172,7 +198,23 @@ class CaseRun:
                 for c in self.answer.tool_calls
             ],
             "error": self.answer.error,
+            "router": self.router,
+            "llamadas_modelo": self.answer.model_calls,
+            "tokens_entrada": self.answer.input_tokens,
+            "tokens_salida": self.answer.output_tokens,
         }
+
+
+def expected_mode(case: Case) -> str | None:
+    """The response mode a case implies: clarify for a clarification, precise or broad for a
+    case with that word limit; None when the case does not say."""
+    if case.clarify:
+        return "clarify"
+    if case.max_words == PRECISE_WORDS:
+        return "precise"
+    if case.max_words == BROAD_WORDS:
+        return "broad"
+    return None
 
 
 async def ask(
@@ -191,6 +233,8 @@ async def ask(
     calls: list[ToolCall] = []
     blocks: list[dict[str, Any]] = []
     error: str | None = None
+    route: dict[str, Any] | None = None
+    model_calls = input_tokens = output_tokens = 0
     started = time.monotonic()
     with service.tracer.question(
         thread_key=key,
@@ -221,11 +265,37 @@ async def ask(
                     )
                 elif kind == "error":
                     error = chunk["codigo"]
+                elif kind == "usage":
+                    model_calls += 1
+                    input_tokens += chunk["input_tokens"]
+                    output_tokens += chunk["output_tokens"]
+                elif kind == "route":
+                    if route is None:
+                        route = {k: v for k, v in chunk.items() if k != "kind"}
+                    elif chunk.get("widened"):
+                        # sin_herramienta widened the tools: the route keeps what the router
+                        # mounted, and says it was widened.
+                        route["widened"] = True
         except Exception:
             log.exception("case %s failed", key)
             error = "respuesta_fallida"
         latency_ms = int((time.monotonic() - started) * 1000)
-        answer = Answer("".join(text), calls, blocks, error, context=context_text)
+        if route is not None and not route.get("short_circuit"):
+            # The router's call is no usage chunk unless it answered the question itself.
+            model_calls += 1
+            input_tokens += route.get("input_tokens") or 0
+            output_tokens += route.get("output_tokens") or 0
+        answer = Answer(
+            "".join(text),
+            calls,
+            blocks,
+            error,
+            context=context_text,
+            route=route,
+            model_calls=model_calls,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
         trace.finish(
             answer=answer.text,
             blocks=blocks,
@@ -303,12 +373,14 @@ async def run_bank(
     run_name: str = "chat-eval",
     langfuse: bool = True,
     llm: LLM | None = None,
+    router: Router | None = None,
     log_line: Log = print,
 ) -> list[CaseRun]:
     """Every case `repeat` times through the chat graph on settings.database_url. `llm` replaces
-    the model (tests). Returns one CaseRun per case and repetition."""
+    the model and `router` the router (tests; the router runs only with CHAT_ROUTER_ENABLED).
+    Returns one CaseRun per case and repetition."""
     db = Database(settings.database_url)
-    service = ChatService(settings, llm=llm)
+    service = ChatService(settings, llm=llm, router=router)
     runs: list[CaseRun] = []
     async with AsyncExitStack() as stack:
         await service.start(stack)
@@ -334,6 +406,9 @@ async def run_bank(
         async with db.chat_tx(ctx) as conn:
             school = await repo.school_context(conn)
         metadata = {"model": settings.chat_model, "run": run_name}
+        if settings.chat_router_enabled:
+            router_ref = settings.chat_router_model_ref()
+            metadata["router"] = str(router_ref) if router_ref is not None else ""
         batch = secrets.token_hex(3)
         for rep in range(1, repeat + 1):
             rep_name = f"{run_name} · corrida {rep}/{repeat}" if repeat > 1 else run_name
@@ -360,8 +435,78 @@ def pass_rate(runs: Sequence[CaseRun]) -> float:
     return 100.0 * sum(r.passed for r in runs) / len(runs) if runs else 0.0
 
 
+def percentile(values: Iterable[int], p: float) -> int:
+    """The nearest-rank percentile p (0-100] of the values; 0 when there are none."""
+    ordered = sorted(values)
+    if not ordered:
+        return 0
+    return ordered[max(1, math.ceil(p / 100 * len(ordered))) - 1]
+
+
+def _share(part: int, whole: int) -> str:
+    return f"{part}/{whole} ({100.0 * part / whole:.1f} %)" if whole else "0/0"
+
+
+def router_summary(runs: Sequence[CaseRun]) -> list[str]:
+    """The router's figures over the runs that went through it; no lines without a router."""
+    routed = [(r, r.router) for r in runs if r.router is not None]
+    if not routed:
+        return []
+    n = len(routed)
+    lines = ["Router:"]
+    hits = sum(bool(route["hit"]) for _, route in routed)
+    lines.append(f"  {'aciertos (herramientas esperadas montadas)':44} {_share(hits, n)}")
+    fallbacks = [str(route["fallback"]) for _, route in routed if route.get("fallback")]
+    reasons = ", ".join(f"{k}×{fallbacks.count(k)}" for k in sorted(set(fallbacks)))
+    lines.append(
+        f"  {'fallbacks':44} {_share(len(fallbacks), n)}" + (f"  ({reasons})" if reasons else "")
+    )
+    policy = [
+        str(route["full_set"])
+        for _, route in routed
+        if route.get("full_set") and route["full_set"] != "fallback"
+    ]
+    detail = ", ".join(f"{k}×{policy.count(k)}" for k in sorted(set(policy)))
+    lines.append(
+        f"  {'conjunto completo por política':44} {len(policy)}"
+        + (f"  ({detail})" if detail else "")
+    )
+    out_cases = [route for r, route in routed if r.case.out_of_scope]
+    right = sum(bool(route.get("short_circuit")) for route in out_cases)
+    false = [route for _, route in routed if route["false_out_of_scope"]]
+    false_short = sum(bool(route.get("short_circuit")) for route in false)
+    lines.append(
+        f"  {'fuera de alcance: atajos correctos':44} {right}/{len(out_cases)}; falsos "
+        f"out_of_scope {len(false)} (con atajo {false_short})"
+    )
+    with_mode = [route for _, route in routed if route["mode_expected"] is not None]
+    mode_hits = sum(route["response_mode"] == route["mode_expected"] for route in with_mode)
+    lines.append(f"  {'modo de respuesta':44} {_share(mode_hits, len(with_mode))}")
+    suggestion_hits = sum(
+        route["asks_suggestions"] == route["suggestions_expected"]
+        for _, route in routed
+        if not route.get("fallback")
+    )
+    decided = sum(not route.get("fallback") for _, route in routed)
+    lines.append(f"  {'pide sugerencias':44} {_share(suggestion_hits, decided)}")
+    widened = sum(bool(route.get("widened")) for _, route in routed)
+    lines.append(f"  {'ampliadas por sin_herramienta':44} {widened}")
+    mounted = [
+        len(route["tools"]) if route.get("tools") is not None else len(REGISTRY)
+        for _, route in routed
+    ]
+    lines.append(f"  {'herramientas montadas (mediana)':44} {median(mounted):.0f}")
+    latencies = [int(route.get("latency_ms") or 0) for _, route in routed]
+    lines.append(
+        f"  {'latencia del router':44} p50 {percentile(latencies, 50)} ms, "
+        f"p90 {percentile(latencies, 90)} ms"
+    )
+    return lines
+
+
 def summary(runs: Sequence[CaseRun]) -> str:
-    """Per case, per check and per category, plus the overall pass rate."""
+    """Per case, per check and per category, plus the overall pass rate, the latency and the
+    tokens, and the router's figures when it ran."""
     lines: list[str] = []
     by_case: dict[str, list[CaseRun]] = {}
     for run in runs:
@@ -404,6 +549,19 @@ def summary(runs: Sequence[CaseRun]) -> str:
         words = median(r.words for r in answered)
         calls = sum(r.data_calls for r in answered) / len(answered)
         lines.append(f"  {category:28} {words:6.0f} palabras  {calls:4.1f} consultas{note}")
+    latencies = [r.latency_ms for r in runs]
+    lines.append(
+        f"Latencia: p50 {percentile(latencies, 50)} ms, p90 {percentile(latencies, 90)} ms, "
+        f"máx {max(latencies, default=0)} ms"
+    )
+    if runs:
+        tokens = median(r.answer.input_tokens for r in runs)
+        calls = median(r.answer.model_calls for r in runs)
+        lines.append(
+            f"Por respuesta (mediana): {tokens:.0f} tokens de entrada, {calls:.0f} llamadas al "
+            "modelo"
+        )
+    lines.extend(router_summary(runs))
     lines.append(
         f"Total: {sum(r.passed for r in runs)}/{len(runs)} corridas pasan todas las "
         f"comprobaciones ({pass_rate(runs):.1f} %)"

@@ -5,9 +5,9 @@ import re
 from typing import Any
 
 from chat.eval import runner
-from chat.eval.bank import OUT_OF_SCOPE, Case
+from chat.eval.bank import OUT_OF_SCOPE, PRECISE_WORDS, Case
 from chat.eval.checks import Answer, run_checks
-from tests.chat.conftest import FakeLLM, text_turn, tool_turn
+from tests.chat.conftest import FakeLLM, FakeRouter, decision, text_turn, tool_turn
 from tests.conftest import Databases, make_settings
 
 SECTIONS = Case(
@@ -138,3 +138,99 @@ def test_a_category_with_only_failed_answers_has_no_conciseness_figures():
     text = runner.summary(runs)
     assert re.search(r"base\s+— palabras\s+— consultas\s+\(excluidas por error: 1\)", text)
     assert "Total: 0/1" in text
+
+
+PRECISE = Case(
+    "test-periodo",
+    "¿En qué periodo estamos?",
+    "base",
+    tools=("datos_del_colegio",),
+    period=False,
+    max_words=PRECISE_WORDS,
+)
+
+
+async def test_with_the_router_each_run_records_its_route_and_the_summary_its_figures(
+    databases: Databases, tmp_path: Any
+):
+    fake = FakeLLM()
+    router = FakeRouter()
+    router.script(
+        # Right tools, right mode.
+        decision("niveles_de_logro", mode="precise", input_tokens=1000, output_tokens=20),
+        # The shortcut, on an out-of-scope case.
+        decision("out_of_scope", mode="precise", input_tokens=1100, output_tokens=10),
+        # A failed router: every tool.
+        RuntimeError("down"),
+    )
+    fake.script(
+        tool_turn(),
+        text_turn("Estamos en el Trimestre II."),
+        tool_turn(),
+        text_turn("Estamos en el Trimestre II."),
+    )
+    settings = make_settings(databases, tmp_path, chat_router_enabled=True)
+
+    runs = await runner.run_bank(
+        settings,
+        [PRECISE, OUT, PRECISE],
+        repeat=1,
+        run_name="test",
+        langfuse=False,
+        llm=fake,
+        router=router,
+        log_line=lambda _line: None,
+    )
+
+    routed, short, failed = (r.as_dict() for r in runs)
+    assert routed["router"]["routes"] == ["niveles_de_logro"]
+    assert routed["router"]["hit"] is True and routed["router"]["mode_expected"] == "precise"
+    assert routed["router"]["false_out_of_scope"] is False
+    assert routed["router"]["suggestions_expected"] is False
+    # Two agent calls and the router's: 100 + 150 + 1000 input tokens.
+    assert (routed["llamadas_modelo"], routed["tokens_entrada"], routed["tokens_salida"]) == (
+        3,
+        1250,
+        50,
+    )
+    assert short["passed"] and short["answer"] == OUT_OF_SCOPE
+    assert short["router"]["short_circuit"] is True and short["router"]["hit"] is True
+    assert (short["llamadas_modelo"], short["tokens_entrada"]) == (1, 1100)
+    assert failed["router"]["fallback"] == "error:RuntimeError"
+    assert failed["router"]["tools"] is None and failed["router"]["hit"] is True
+    assert failed["llamadas_modelo"] == 3, "the failed router call counts as a call"
+
+    text = runner.summary(runs)
+    assert re.search(r"Latencia: p50 \d+ ms, p90 \d+ ms, máx \d+ ms", text)
+    assert "Por respuesta (mediana): 1100 tokens de entrada, 3 llamadas al modelo" in text
+    assert "Router:" in text
+    assert re.search(r"aciertos \(herramientas esperadas montadas\)\s+3/3 \(100\.0 %\)", text)
+    assert re.search(r"fallbacks\s+1/3 \(33\.3 %\)\s+\(error:RuntimeError×1\)", text)
+    assert re.search(r"fuera de alcance: atajos correctos\s+1/1; falsos out_of_scope 0", text)
+    assert re.search(r"modo de respuesta\s+1/2 \(50\.0 %\)", text)
+    assert re.search(r"latencia del router\s+p50 \d+ ms, p90 \d+ ms", text)
+
+
+async def test_without_the_router_there_are_no_router_figures(databases: Databases, tmp_path: Any):
+    fake = FakeLLM()
+    fake.script(tool_turn(), text_turn("Estamos en el Trimestre II."))
+    runs = await runner.run_bank(
+        make_settings(databases, tmp_path),
+        [PRECISE],
+        repeat=1,
+        run_name="test",
+        langfuse=False,
+        llm=fake,
+        router=FakeRouter(),
+        log_line=lambda _line: None,
+    )
+    assert runs[0].as_dict()["router"] is None
+    assert "Router:" not in runner.summary(runs)
+
+
+def test_percentiles_are_nearest_rank():
+    values = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+    assert runner.percentile(values, 50) == 50
+    assert runner.percentile(values, 90) == 90
+    assert runner.percentile([7], 90) == 7
+    assert runner.percentile([], 50) == 0

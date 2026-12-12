@@ -1,11 +1,21 @@
-"""The chat's LangGraph graph: one agent with tools, agent <-> tools, until it answers.
+"""The chat's LangGraph graph: an agent with tools, agent <-> tools, until it answers, and an
+optional router in front of it.
 
-It stays a single agent: a classifier or a number verifier is
-added only if the evaluation shows the agent needs one. Later levels add nodes
-around these two without rewriting them (roadmap principle 4). In one answer the
-agent may chain several tool rounds (read silently, then look closer, then show
-a block), up to CHAT_MAX_MODEL_CALLS model calls; the system prompt is in
-chat/prompt.py.
+    START -> [router] -> agent | END (out of scope)
+    agent -> tools | END
+    tools -> agent | END (fuera_de_alcance)
+
+In one answer the agent may chain several tool rounds (read silently, then look closer, then show
+a block), up to CHAT_MAX_MODEL_CALLS model calls; the system prompt is in chat/prompt.py. Later
+levels add nodes around these without rewriting them (roadmap principle 4).
+
+The router (chat/router.py, CHAT_ROUTER_ENABLED) is one short model call per question that picks
+the routes the question needs: the agent then sees only those routes' tools (state tool_names)
+and a prompt scoped to them (state route: the response mode). It fails open: a router that fails,
+times out or answers outside its schema mounts every tool and the full prompt, the same text as
+without a router. A lone out_of_scope on a message with no school word, after an answer that
+asked nothing, is answered by the router node itself, with the same events as the tools node's
+fuera_de_alcance. Without a router the graph is START -> agent, as before.
 
 The conversation history lives in the graph state, persisted by the
 checkpointer in schema langgraph of the school's database, one thread per chat, in the
@@ -27,20 +37,39 @@ import dataclasses
 import json
 import logging
 import operator
+import time
 from collections.abc import Callable
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.config import get_stream_writer
-from langgraph.graph import START, StateGraph
+from langgraph.graph import END, START, StateGraph
 
 from chat.compaction import compact_messages, is_empty_answer, sanitize_messages
 from chat.llm import LLM, ModelTurn
 from chat.prompt import SchoolContext, build_system_prompt
+from chat.router import (
+    BASE_TOOLS,
+    RouteDecision,
+    Router,
+    fallback_reason,
+    last_assistant_asked,
+    may_short_circuit,
+    mounted_tools,
+    previous_tools,
+    recent_turns,
+)
 from chat.scope_text import ScopeTextGuard
-from chat.tools import TOOL_STATUS, TOOLS, ToolOutcome, block_requested, run_tool
+from chat.tools import (
+    REGISTRY,
+    TOOL_STATUS,
+    ToolOutcome,
+    block_requested,
+    run_tool,
+    scoped_tools,
+)
 from chat.tools.resolve import drop_unsaid_stage
-from chat.tools.scope import OUT_OF_SCOPE, OUT_OF_SCOPE_TOOL
+from chat.tools.scope import NO_TOOL_TOOL, OUT_OF_SCOPE, OUT_OF_SCOPE_TOOL
 from chat.tracing import QuestionTrace, no_question
 
 log = logging.getLogger(__name__)
@@ -60,11 +89,25 @@ LIMIT_REACHED = (
     "puedo hacer en una sola respuesta. Intenta preguntarlo por partes."
 )
 
+# What the model reads when it calls sin_herramienta with a scoped set of tools: the missing data
+# may be in a tool it was not shown, so every tool is mounted for its next turn instead.
+WIDENED_NOTE = (
+    "Not run: every tool is now available. Answer with the data tools; call sin_herramienta "
+    "again only if none of them holds that data."
+)
+
 
 class ChatState(TypedDict):
+    # The whole thread.
     messages: Annotated[list[dict[str, Any]], operator.add]
+    # Per question (question_input resets them).
     model_calls: int
     stop_reason: str | None
+    # The router's route for the question (None without a router), and the tools mounted for the
+    # agent (None: every tool). A checkpoint written before they existed has neither, so they are
+    # read with state.get.
+    route: dict[str, Any] | None
+    tool_names: list[str] | None
 
 
 def question_input(question: str) -> dict[str, Any]:
@@ -74,6 +117,8 @@ def question_input(question: str) -> dict[str, Any]:
         "messages": [{"role": "user", "content": question}],
         "model_calls": 0,
         "stop_reason": None,
+        "route": None,
+        "tool_names": None,
     }
 
 
@@ -146,7 +191,97 @@ def _trace(configurable: dict[str, Any]) -> QuestionTrace:
     return configurable.get("trace") or no_question
 
 
-def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
+def build_graph(
+    llm: LLM,
+    max_model_calls: int,
+    checkpointer: Any,
+    *,
+    router: Router | None = None,
+    router_timeout: float = 30.0,
+):
+    """The compiled graph. With a router, each question goes through it first; router_timeout
+    bounds its whole call (CHAT_ROUTER_TIMEOUT)."""
+
+    async def route_question(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
+        assert router is not None
+        writer = get_stream_writer()
+        configurable = config.get("configurable", {})
+        trace = _trace(configurable)
+        question = str(state["messages"][-1].get("content") or "")
+        # Sanitized with the question, so an unanswered question of a failed turn is dropped.
+        history = sanitize_messages(state["messages"])[:-1]
+        recent = recent_turns(history)
+        last_asked = last_assistant_asked(history)
+        started = time.monotonic()
+        with trace.router(question, recent) as span:
+            try:
+                decision = await asyncio.wait_for(router.route(question, recent), router_timeout)
+            except Exception as exc:
+                reason = fallback_reason(exc)
+                log.warning(
+                    "chat router failed (%s): every tool is mounted",
+                    reason,
+                    exc_info=reason.startswith("error:"),
+                )
+                decision = RouteDecision.failed(
+                    reason, latency_ms=int((time.monotonic() - started) * 1000)
+                )
+            short_circuit = (
+                decision.fallback is None
+                and decision.routes == ("out_of_scope",)
+                and not last_asked
+                and may_short_circuit(question)
+            )
+            if short_circuit:
+                tool_names: list[str] | None = [n for n in REGISTRY if n in BASE_TOOLS]
+                full_set: str | None = None
+            else:
+                tool_names, full_set = mounted_tools(decision, previous_tools(history), last_asked)
+            route = {
+                **decision.as_dict(),
+                "tools": tool_names,
+                "full_set": full_set,
+                "short_circuit": short_circuit,
+                "widened": False,
+            }
+            span.result(route)
+        writer({"kind": "route", **route})
+        if not short_circuit:
+            return {"route": route, "tool_names": tool_names}
+
+        # The same events as the tools node's fuera_de_alcance, so the bank, the checks and the
+        # stream see one out-of-scope answer whichever node gave it. No model call is made.
+        name = OUT_OF_SCOPE_TOOL.name
+        tool_in = {"origen": "router"}
+        result = {"respuesta": OUT_OF_SCOPE}
+        writer({"kind": "status", "texto": TOOL_STATUS.get(name, "Consultando…")})
+        with trace.tool(name, tool_in) as tool_span:
+            tool_span.result(result, False)
+        writer(
+            {
+                "kind": "tool_call",
+                "name": name,
+                "input": tool_in,
+                "result": result,
+                "is_error": False,
+            }
+        )
+        writer(
+            {
+                "kind": "usage",
+                "model": decision.model,
+                "input_tokens": decision.input_tokens,
+                "output_tokens": decision.output_tokens,
+            }
+        )
+        writer({"kind": "text", "delta": OUT_OF_SCOPE})
+        return {
+            "messages": [{"role": "assistant", "content": OUT_OF_SCOPE}],
+            "stop_reason": "fuera_de_alcance",
+            "route": route,
+            "tool_names": tool_names,
+        }
+
     async def agent(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
         writer = get_stream_writer()
         if state["model_calls"] >= max_model_calls:
@@ -168,8 +303,20 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
             writer({"kind": "status", "texto": WRITING})
         # Sanitize first, so the compaction counts only real turns.
         history = compact_messages(sanitize_messages(state["messages"]))
-        system = build_system_prompt(configurable["school"])
-        turn = await llm.respond(system, history, TOOLS, guard.feed)
+        # The tools the router mounted and the prompt scoped to them; every tool and the full
+        # prompt without a router, when it failed, or when the policy chose the full set.
+        tool_names = state.get("tool_names")
+        route = state.get("route") or {}
+        if tool_names is None:
+            system = build_system_prompt(configurable["school"])
+        else:
+            system = build_system_prompt(
+                configurable["school"],
+                tools=tool_names,
+                mode=route.get("response_mode"),
+                asks_suggestions=route.get("asks_suggestions"),
+            )
+        turn = await llm.respond(system, history, scoped_tools(tool_names), guard.feed)
         turn = hold_turn_text(
             guard.finish(turn),
             "".join(held),
@@ -273,6 +420,15 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
         sem = asyncio.Semaphore(MAX_PARALLEL_TOOLS)
         db = configurable["db"]
         ctx = configurable["ctx"]
+        # With a scoped set of tools, sin_herramienta may only mean the model was not shown the
+        # tool it needed. Unless the router said the data is missing, it is not run (and not
+        # reported, so the bank does not record a missing tool): the model reads WIDENED_NOTE and
+        # gets every tool and the full prompt on its next turn.
+        route = state.get("route") or {}
+        widen = state.get("tool_names") is not None and "missing_data" not in (
+            route.get("routes") or []
+        )
+        widened = False
 
         async def run_one(call: dict[str, Any]) -> tuple[dict[str, Any], Any, ToolOutcome]:
             name = call["function"]["name"]
@@ -281,7 +437,9 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                 tool_in = drop_unsaid_stage(tool_in, said)
             async with sem:
                 with trace.tool(name, tool_in) as span:
-                    if not ok:
+                    if widen and name == NO_TOOL_TOOL.name:
+                        outcome = ToolOutcome(result={"nota": WIDENED_NOTE})
+                    elif not ok:
                         outcome = ToolOutcome(
                             result={"error": "the arguments are not valid JSON"}, is_error=True
                         )
@@ -312,15 +470,18 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
             if block_requested(tool_in):
                 for shown in outcome.blocks:
                     writer({"kind": "block", "block": shown})
-            writer(
-                {
-                    "kind": "tool_call",
-                    "name": name,
-                    "input": tool_in,
-                    "result": outcome.result,
-                    "is_error": outcome.is_error,
-                }
-            )
+            if widen and name == NO_TOOL_TOOL.name:
+                widened = True
+            else:
+                writer(
+                    {
+                        "kind": "tool_call",
+                        "name": name,
+                        "input": tool_in,
+                        "result": outcome.result,
+                        "is_error": outcome.is_error,
+                    }
+                )
             # An error is said in the content itself: the format has no
             # is_error flag.
             results.append(
@@ -330,7 +491,11 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
                     "content": json.dumps(outcome.result, ensure_ascii=False, default=str),
                 }
             )
-        return {"messages": results}
+        if not widened:
+            return {"messages": results}
+        route = {**route, "tools": None, "full_set": "widened", "widened": True}
+        writer({"kind": "route", **route})
+        return {"messages": results, "route": route, "tool_names": None}
 
     # A tool call is always answered with its tool message, even after a
     # truncated or refused turn: a history with an unanswered tool call is
@@ -343,12 +508,20 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
     def after_tools(state: ChatState) -> Literal["agent", "__end__"]:
         return "__end__" if state["stop_reason"] == "fuera_de_alcance" else "agent"
 
+    def after_router(state: ChatState) -> Literal["agent", "__end__"]:
+        return "__end__" if state["stop_reason"] == "fuera_de_alcance" else "agent"
+
     graph = StateGraph(ChatState)
     # LangGraph's own signatures leave some generics unresolved (CachePolicy,
     # BaseCheckpointSaver) in parameters this graph does not use.
     graph.add_node("agent", agent)  # pyright: ignore[reportUnknownMemberType]
     graph.add_node("tools", tools)  # pyright: ignore[reportUnknownMemberType]
-    graph.add_edge(START, "agent")
-    graph.add_conditional_edges("agent", after_agent)
-    graph.add_conditional_edges("tools", after_tools)
+    if router is None:
+        graph.add_edge(START, "agent")
+    else:
+        graph.add_node("router", route_question)  # pyright: ignore[reportUnknownMemberType]
+        graph.add_edge(START, "router")
+        graph.add_conditional_edges("router", after_router, ["agent", END])
+    graph.add_conditional_edges("agent", after_agent, ["tools", END])
+    graph.add_conditional_edges("tools", after_tools, ["agent", END])
     return graph.compile(checkpointer=checkpointer)  # pyright: ignore[reportUnknownMemberType]
