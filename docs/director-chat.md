@@ -80,9 +80,12 @@ most two routes.
 The agent then gets the base tools and the chosen routes' tools, in the registry's order, and a
 prompt scoped to them (`build_system_prompt(school, tools=…, mode=…)`): the list of what it can
 look up names only those tools, the voice-notes section goes only with a voice-note tool, a short
-line says how the question reads, and every hard rule stays. A follow-up, or an answer to a
-question of the assistant (its last answer ended in «?»), adds the routes of the data tools the
-earlier turn used, read from the history; nothing else crosses questions. Every tool and the full
+line says how the question reads, and every hard rule stays. A follow-up, or the answer to a real
+clarification (`last_turn_clarified`: a tool answered with `necesita_aclaracion`, or the assistant
+asked before calling any data tool), adds the routes of the data tools the earlier turn used,
+read from the history; nothing else crosses questions. The closing offer of next steps that ends
+most answers («¿Quieres ver los alumnos con C?») is no clarification: a new topic after it gets
+only its own routes. Every tool and the full
 prompt, the same text as without a router, are mounted when the router fails (an error, an
 answer outside its schema, or `CHAT_ROUTER_TIMEOUT`: it fails open, with no retry, and logs a
 warning), when it picks more than two domain routes, when it picks only control routes that need
@@ -94,7 +97,9 @@ alumno, docente, sección, grado, carta, reunión, padres…, or a section such 
 answer that asked nothing, is answered by the router node itself with the fixed out-of-scope
 phrase and the same events as the tools node's `fuera_de_alcance` (the tool call has input
 `{"origen": "router"}`), so the question bank records `fuera_de_alcance` and no model writes
-anything. In any other case the agent decides, as without a router.
+anything. In any other case the agent decides, as without a router. Any closing question,
+clarification or offer, vetoes the shortcut on purpose: a short reply to an offer («no, gracias»,
+«sí») names nothing of the school and must not get the out-of-scope phrase.
 
 With a scoped set, a call to `sin_herramienta` may only mean the model was not shown the tool it
 needed: unless the router said `missing_data`, it is not run and not recorded (so the bank does

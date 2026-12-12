@@ -176,10 +176,11 @@ async def test_the_answer_to_a_clarification_keeps_the_earlier_tools(
     client = await routed_client(chat_client_for, fake_llm, router)
     me = await session(ANA)
     thread = await new_thread(client, me)
-    # The second decision forgets follow_up: the assistant's question is enough.
+    # The second decision forgets follow_up: the tool's clarification is enough.
     router.script(decision("niveles_de_logro", mode="clarify"), decision("trabajo_docente"))
     fake_llm.script(
-        tool_turn(name="resumen_de_niveles"),
+        # "primero" matches no grade of the test school: the tool answers with options.
+        tool_turn(name="resumen_de_niveles", arguments='{"grado": "primero"}'),
         text_turn("¿Te refieres a primero de primaria o a primero de secundaria?"),
         text_turn("Primero de secundaria tiene niveles en C."),
     )
@@ -188,6 +189,27 @@ async def test_the_answer_to_a_clarification_keeps_the_earlier_tools(
     await ask(client, me, thread, "De secundaria")
 
     assert fake_llm.tools[-1] == mounted("niveles_de_logro", "trabajo_docente")
+
+
+async def test_a_closing_offer_does_not_carry_the_earlier_tools_to_a_new_topic(
+    chat_client_for: Any, session: Session, fake_llm: FakeLLM
+):
+    router = FakeRouter()
+    client = await routed_client(chat_client_for, fake_llm, router)
+    me = await session(ANA)
+    thread = await new_thread(client, me)
+    router.script(decision("niveles_de_logro"), decision("trabajo_docente"))
+    fake_llm.script(
+        tool_turn(name="resumen_de_niveles"),
+        text_turn("Hay niveles en C en el periodo. ¿Quieres ver los alumnos con C?"),
+        text_turn("La participación docente está al día."),
+    )
+
+    await ask(client, me, thread, "¿Cómo vamos en niveles?")
+    await ask(client, me, thread, "¿Cómo va la participación de los docentes?")
+
+    # The answer was built on data and only offered next steps: the new topic gets its route.
+    assert fake_llm.tools[-1] == mounted("trabajo_docente")
 
 
 async def test_out_of_scope_is_answered_by_the_router_without_the_model(

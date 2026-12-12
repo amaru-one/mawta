@@ -70,6 +70,7 @@ from chat.router import (
     Router,
     fallback_reason,
     last_assistant_asked,
+    last_turn_clarified,
     may_short_circuit,
     mounted_tools,
     previous_tools,
@@ -276,7 +277,10 @@ def build_graph(
         # Sanitized with the question, so an unanswered question of a failed turn is dropped.
         history = sanitize_messages(state["messages"])[:-1]
         recent = recent_turns(history)
+        # Any closing question (a clarification or an offer) vetoes the out-of-scope shortcut;
+        # only a real clarification carries the earlier turn's tools over.
         last_asked = last_assistant_asked(history)
+        clarified = last_turn_clarified(history)
         started = time.monotonic()
         with trace.router(question, recent) as span:
             try:
@@ -301,7 +305,7 @@ def build_graph(
                 tool_names: list[str] | None = [n for n in REGISTRY if n in BASE_TOOLS]
                 full_set: str | None = None
             else:
-                tool_names, full_set = mounted_tools(decision, previous_tools(history), last_asked)
+                tool_names, full_set = mounted_tools(decision, previous_tools(history), clarified)
             route = {
                 **decision.as_dict(),
                 "tools": tool_names,

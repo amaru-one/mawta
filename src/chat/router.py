@@ -501,14 +501,38 @@ def previous_tools(history: list[dict[str, Any]]) -> list[str]:
     return []
 
 
+_ENDS_WITH_QUESTION = re.compile(r"\?[\s\"'»”)*_]*$")
+
+
 def last_assistant_asked(history: list[dict[str, Any]]) -> bool:
-    """Whether the assistant's last answer ended with a question: the director's next message
-    may be its answer. The fixed out-of-scope answer («¿En qué te ayudo?») asks nothing."""
+    """Whether the assistant's last answer ended with any question: a clarification or the
+    closing offer of next steps («¿Quieres ver los alumnos con C?»). A short reply to it («no,
+    gracias», «sí») names nothing of the school, so it must never take the out-of-scope
+    shortcut. The fixed out-of-scope answer («¿En qué te ayudo?») asks nothing."""
     turns = _turns(history)
     answer = _answer(turns[-1]) if turns else None
     if answer is None or answer == OUT_OF_SCOPE:
         return False
-    return re.search(r"\?[\s\"'»”)*_]*$", answer) is not None
+    return _ENDS_WITH_QUESTION.search(answer) is not None
+
+
+def last_turn_clarified(history: list[dict[str, Any]]) -> bool:
+    """Whether the last turn was a real clarification, so the director's next message is the
+    choice and needs the same tools: a tool answered with necesita_aclaracion (several grades,
+    sections, students or teachers match, or none does), or the assistant asked before calling
+    any data tool (the Ambiguity rule). An answer built on data that ends with an offer of next
+    steps is no clarification: a new question after it gets only its own routes."""
+    turns = _turns(history)
+    if not turns:
+        return False
+    turn = turns[-1]
+    results = _tool_results(turn)
+    if any(isinstance(r, dict) and "necesita_aclaracion" in r for r in results.values()):
+        return True
+    called_data = any(
+        (call.get("function") or {}).get("name") in DATA_TOOLS for call in _calls(turn)
+    )
+    return not called_data and last_assistant_asked(history)
 
 
 def may_short_circuit(question: str) -> bool:
@@ -519,13 +543,14 @@ def may_short_circuit(question: str) -> bool:
 
 
 def mounted_tools(
-    decision: RouteDecision, previous: Sequence[str], last_asked: bool
+    decision: RouteDecision, previous: Sequence[str], clarified: bool
 ) -> tuple[list[str] | None, str | None]:
     """The tools to mount for a decision, in the registry's order, or None (every tool) with
     the reason: the router failed (fallback), it named out_of_scope without the shortcut
     (out_of_scope_vetoed), more than two domain routes (too_many_routes), or nothing beyond the
     base tools for a question that is no draft and no missing data (base_only). A follow-up, or
-    an answer to the assistant's question, adds the routes of the tools the earlier turn used."""
+    the answer to a real clarification (last_turn_clarified), adds the routes of the tools the
+    earlier turn used; a closing offer of next steps does not."""
     if decision.fallback is not None:
         return None, "fallback"
     routes = set(decision.routes)
@@ -537,7 +562,7 @@ def mounted_tools(
     chosen = set(BASE_TOOLS)
     for route in domain:
         chosen.update(DOMAIN_ROUTES[route])
-    if "follow_up" in routes or last_asked:
+    if "follow_up" in routes or clarified:
         for route in routes_of(previous):
             chosen.update(DOMAIN_ROUTES[route])
     if chosen == set(BASE_TOOLS) and not routes & {"draft_or_advice", "missing_data"}:

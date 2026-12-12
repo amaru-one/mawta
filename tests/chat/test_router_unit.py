@@ -24,6 +24,7 @@ from chat.router import (
     RouteDecision,
     fallback_reason,
     last_assistant_asked,
+    last_turn_clarified,
     may_short_circuit,
     mounted_tools,
     parse_decision,
@@ -212,6 +213,44 @@ def test_previous_tools_and_the_assistants_last_question():
     assert not last_assistant_asked(history[:4])
     assert previous_tools([]) == [] and not last_assistant_asked([])
     assert not last_assistant_asked(turn("¿Qué hay de almuerzo?", OUT_OF_SCOPE))
+
+
+def test_a_closing_offer_is_no_clarification_but_a_real_one_is():
+    offer = turn(
+        "¿Cómo vamos en matemática?",
+        "Hay 127 niveles en C. ¿Quieres ver los alumnos con C?",
+        [("resumen_de_niveles", {"area": "Matemática"}, {"periodo": "Trimestre II"})],
+    )
+    # An answer built on data that ends with an offer: it asked, but clarified nothing.
+    assert last_assistant_asked(offer) and not last_turn_clarified(offer)
+    # A tool asked to choose: the next message is the choice.
+    tool_asked = turn(
+        "¿Cómo le fue a primero?",
+        "¿De primaria o de secundaria?",
+        [("resumen_de_niveles", {"grado": "primero"}, {"necesita_aclaracion": "¿Cuál?"})],
+    )
+    assert last_turn_clarified(tool_asked)
+    # The assistant asked before calling any data tool (the Ambiguity rule).
+    asked_first = turn("¿Cuántos jalados hay en la sección?", "¿De qué sección?")
+    assert last_turn_clarified(asked_first)
+    # A plain answer, or the fixed out-of-scope one, clarified nothing.
+    assert not last_turn_clarified(turn("¿Quién es el tutor?", "Gonzalo Saavedra."))
+    assert not last_turn_clarified(turn("¿Qué hay de almuerzo?", OUT_OF_SCOPE))
+    assert not last_turn_clarified([])
+
+
+def test_only_a_follow_up_or_a_real_clarification_carries_the_earlier_tools():
+    def of(*names: str) -> list[str]:
+        chosen = {*BASE_TOOLS, *(t for n in names for t in DOMAIN_ROUTES[n])}
+        return [t for t in REGISTRY if t in chosen]
+
+    earlier = ["resumen_de_niveles"]
+    # A new topic after an offer of next steps: only its own route.
+    assert mounted_tools(routes("trabajo_docente"), earlier, False) == (of("trabajo_docente"), None)
+    # The answer to a real clarification, or a follow-up: the earlier route too.
+    both = (of("trabajo_docente", "niveles_de_logro"), None)
+    assert mounted_tools(routes("trabajo_docente"), earlier, True) == both
+    assert mounted_tools(routes("trabajo_docente", "follow_up"), earlier, False) == both
 
 
 # --- the policy ----------------------------------------------------------------------------
