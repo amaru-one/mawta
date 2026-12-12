@@ -365,12 +365,16 @@ _DURATION_KEY = re.compile(
 )
 
 
+# The name of a tool's view, not a figure: «ficha integral 360°» (ficha_integral_alumno).
+_VIEW_NAME = re.compile(r"\b360\s*°")
+
+
 def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
     """Every number in the text came from a tool result (of this answer or an earlier one of the
     thread), the question or the case's facts: the model copies figures, percentages and
     variations, it never computes them. The numbers that only format a draft do not count: the
     number of a list marker, a clock time, and a duration ("15 min") when no result carries
-    durations."""
+    durations, and the 360 of «ficha 360°», the name of a view."""
     allowed: set[str] = set()
     results = [
         json.dumps(c.result, ensure_ascii=False, default=str)
@@ -382,6 +386,7 @@ def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
     for source in sources:
         allowed.update(_canonical(n) for n in _NUMBER.findall(source))
     text = _CLOCK_TIME.sub(" ", _LIST_MARKER.sub(r"\1", _ungroup(answer.text)))
+    text = _VIEW_NAME.sub(" ", text)
     if not any(_DURATION_KEY.search(r) for r in results):
         text = _DURATION.sub(" ", text)
     invented = sorted(

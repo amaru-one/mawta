@@ -7,6 +7,7 @@ from chat import repo
 from chat.eval.bank import Case
 from chat.eval.checks import Answer, ToolCall, run_checks
 from chat.prompt import SchoolContext, build_system_prompt, calendar_anchor
+from chat.tools import REGISTRY
 from db import Database, RequestCtx
 from tests.chat.conftest import ANA
 from tests.conftest import Databases
@@ -98,6 +99,41 @@ def test_the_prompt_answers_direct_first_and_keeps_its_hard_rules():
         "never claim hundreds of rows are printed inline",
     ):
         assert rule in prompt, rule
+
+
+def test_the_prompt_names_clarification_options_and_keeps_drafts_off_sin_herramienta():
+    prompt = " ".join(build_system_prompt("Colegio Prueba").split())
+    for rule in (
+        # A clarification names the options, and the word limits do not cut it short.
+        "name the options to the director",
+        "The length limits of Answer do not apply to a clarification",
+        "a clarification: see Ambiguity",
+        # A draft is written directly, with placeholders, never through sin_herramienta.
+        "A draft never calls sin_herramienta: write it directly",
+        "[fecha], [lugar] or [hora]",
+        "never for a draft (see Analysis)",
+        # Spanish only.
+        "Write only Spanish, with no English words",
+        "keeping literal identifiers and names as they are",
+    ):
+        assert rule in prompt, rule
+    # Each rule is stated once, in the section that owns it.
+    for rule in (
+        "name the options to the director",
+        "do not apply to a clarification",
+        "A draft never calls sin_herramienta",
+        "no English words",
+    ):
+        assert prompt.count(rule) == 1, rule
+
+
+def test_a_how_is_question_goes_to_the_history_not_the_360_dossier():
+    history = REGISTRY["historial_del_alumno"].description
+    dossier = REGISTRY["ficha_integral_alumno"].description
+    assert "¿Cómo va [alumno]?" in history
+    assert "Only when the director explicitly asks for a full dossier" in dossier
+    assert "«¿Cómo va [alumno]?» is historial_del_alumno" in dossier
+    assert "never for a draft" in REGISTRY["sin_herramienta"].description
 
 
 async def test_repo_school_context_reads_school_timezone_and_active_year(databases: Databases):

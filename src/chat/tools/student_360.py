@@ -378,7 +378,9 @@ TOOL = Tool(
         "inclusion_support flag, UGEL exemptions, cross-period CNEB levels and C streaks, live "
         "formative assessment scores (current period or active year), attendance rate and "
         "consecutive absence streaks, descriptive conclusions, and recent unfiltered voice notes. "
-        "Use for parent meetings or holistic student questions."
+        "Only when the director explicitly asks for a full dossier or ficha 360°, prepares a "
+        "meeting with the student's parents, or crosses attendance, voice notes and levels in one "
+        "question. «¿Cómo va [alumno]?» is historial_del_alumno."
     ),
     status="Armando la ficha integral del alumno…",
     params={

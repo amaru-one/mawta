@@ -55,11 +55,12 @@ OUT_OF_SCOPE_TOOL = Tool(
 NO_TOOL_TOOL = Tool(
     name="sin_herramienta",
     description=(
-        "Call this when answering needs data Mawta does not expose to the chat yet: tuition or "
-        "payments; discipline incidents; averages of marks. Not when the answer can be built by "
-        "combining the other tools, and not for a draft or a suggestion you can write yourself. "
-        "Then answer with what it says. Parameter: tema, a short name of the missing data (two "
-        "to five words)."
+        "Call this when answering needs data Mawta does not expose to the chat yet (tuition or "
+        "payments; discipline incidents; averages of marks), then answer with what it says. Not "
+        "when the answer can be built by combining the other tools, and never for a draft (a "
+        "letter, an agenda, a message) or a suggestion: write those yourself, with bracketed "
+        "placeholders for what no tool gives. Parameter: tema, a short name of the missing data "
+        "(two to five words)."
     ),
     status="Revisando qué puedo consultar…",
     params={"tema": Param("What was asked, in two to five words: 'pagos de pensiones'.")},

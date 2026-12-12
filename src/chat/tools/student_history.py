@@ -99,8 +99,9 @@ TOOL = Tool(
     name="historial_del_alumno",
     description=(
         "Returns one student's achievement level in every competency of their section's áreas, "
-        'for each period of the active year; an empty cell is "sin nivel", never C. Use it for '
-        "questions about one student. Parameter: alumno, the student's name as the director wrote "
+        'for each period of the active year; an empty cell is "sin nivel", never C. The tool for '
+        "a question about how one student is doing: «¿Cómo va [alumno]?», «¿cómo le fue a…?», "
+        "their levels or their C. Parameter: alumno, the student's name as the director wrote "
         "it; if several students match, the tool returns the options to choose from."
     ),
     status="Revisando el historial del alumno…",
