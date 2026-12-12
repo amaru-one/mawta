@@ -134,21 +134,42 @@ def with_levels(
     )
 
 
-def resolve_term(all_terms: list[dict[str, Any]], text: str | None) -> dict[str, Any]:
-    """A period of the active year. Without text: the last one with levels (levels are asserted
-    when a period closes, so the one in progress usually has none)."""
-    if not all_terms:
-        raise NoData("El colegio no tiene periodos registrados en el año activo.")
-    options = [label(t) if label(t) == t["name"] else f"{label(t)} ({t['name']})"
-               for t in all_terms]  # fmt: skip
-    if not text or not text.strip():
-        term = last_with_levels(all_terms)
-        if term is None:
-            raise NoData(
-                "Ningún periodo del año activo tiene todavía niveles de logro: los docentes los "
-                "registran al cerrar cada periodo."
-            )
-        return term
+def _option(term: dict[str, Any]) -> str:
+    """How a period is offered to the director: "T-II (Segundo Trimestre)"."""
+    return label(term) if label(term) == term["name"] else f"{label(term)} ({term['name']})"
+
+
+# What joins several periods in one text: "T-I y T-II", "1, 2", "primer y segundo trimestre".
+_PERIOD_SPLIT = re.compile(r"\s*(?:,|;|\by\b|\be\b)\s*", re.IGNORECASE)
+
+
+def _period_parts(text: str) -> list[str]:
+    return [p for p in _PERIOD_SPLIT.split(text) if p.strip()] or [text]
+
+
+def _periods_named(all_terms: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """Every distinct period the text names, in order: each part of it ("T-I y T-II") and each
+    number that is a period's sequence ("T-I o T-II", "del primero al tercero")."""
+    found: dict[Any, dict[str, Any]] = {}
+    parts = _period_parts(text)
+    if len(parts) > 1:
+        for part in parts:
+            try:
+                term = _resolve_one_term(all_terms, part, [])
+            except Clarify:
+                continue
+            found.setdefault(term["id"], term)
+    numbers = {n for tok in tokens(text) if (n := number_in(tok)) is not None}
+    for x in all_terms:
+        if x["sequence"] in numbers:
+            found.setdefault(x["id"], x)
+    return sorted(found.values(), key=lambda x: x["sequence"])
+
+
+def _resolve_one_term(
+    all_terms: list[dict[str, Any]], text: str, options: list[str]
+) -> dict[str, Any]:
+    """The one period a text names, read the way the director writes it."""
     t = norm(text)
     if any(w in t for w in LAST_CLOSED_WORDS) and number_in(t) is None:
         closed = [x for x in all_terms if x["status"] in ("closed", "archived")]
@@ -169,6 +190,41 @@ def resolve_term(all_terms: list[dict[str, Any]], text: str | None) -> dict[str,
             if x["sequence"] == n:
                 return x
     raise Clarify(f'No encontré el periodo "{text}" en el año activo.', options)
+
+
+def resolve_term(all_terms: list[dict[str, Any]], text: str | None) -> dict[str, Any]:
+    """A period of the active year. Without text: the last one with levels (levels are asserted
+    when a period closes, so the one in progress usually has none). A text that names several
+    periods asks which: a tool that reads one period never keeps the first silently."""
+    if not all_terms:
+        raise NoData("El colegio no tiene periodos registrados en el año activo.")
+    options = [_option(t) for t in all_terms]
+    if not text or not text.strip():
+        term = last_with_levels(all_terms)
+        if term is None:
+            raise NoData(
+                "Ningún periodo del año activo tiene todavía niveles de logro: los docentes los "
+                "registran al cerrar cada periodo."
+            )
+        return term
+    t = norm(text)
+    for x in all_terms:
+        if t in (norm(x["short_name"] or ""), norm(x["name"])):
+            return x
+    named = _periods_named(all_terms, text)
+    if len(named) > 1:
+        raise Clarify(f'"{text}" nombra más de un periodo. ¿Cuál?', [_option(x) for x in named])
+    return _resolve_one_term(all_terms, text, options)
+
+
+def resolve_periods(all_terms: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    """One or several periods ("T-I y T-II", "1, 2"), for the tools that read several: each part
+    as resolve_term reads it, without repeats, in the order of the year."""
+    out: dict[Any, dict[str, Any]] = {}
+    for part in _period_parts(text):
+        term = resolve_term(all_terms, part)
+        out.setdefault(term["id"], term)
+    return sorted(out.values(), key=lambda x: x["sequence"])
 
 
 def resolve_active_term(all_terms: list[dict[str, Any]], text: str | None) -> dict[str, Any]:

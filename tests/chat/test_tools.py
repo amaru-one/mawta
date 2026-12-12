@@ -21,7 +21,7 @@ from chat.tools.base import MOSTRAR_BLOQUE, Clarify, Param, Tool, rows_for_model
 from chat.tools.compare_periods import pick_terms, variation
 from chat.tools.levels import Group, completion_percent, percent, percentages
 from chat.tools.promotion import Area, project_end_of_cycle, project_mid_cycle, rule_for
-from chat.tools.resolve import resolve_section
+from chat.tools.resolve import resolve_active_term, resolve_periods, resolve_section, resolve_term
 from db import Database, RequestCtx
 from tests import fixtures
 from tests.chat.conftest import ANA
@@ -803,6 +803,76 @@ async def test_periods_are_read_the_way_the_director_writes_them(
     out = await call(chat_url, "alumnos_con_c", {"periodo": periodo})
 
     assert out.result["periodo"] == expected
+
+
+def _trimester(seq: int, status: str, current: bool = False) -> dict[str, Any]:
+    ordinal = {1: "Primer", 2: "Segundo", 3: "Tercer"}[seq]
+    return {"id": seq, "sequence": seq, "name": f"{ordinal} Trimestre", "short_name": f"T-{'I' * seq}",
+            "status": status, "is_current": current, "has_levels": status == "closed"}  # fmt: skip
+
+
+TRIMESTERS = [_trimester(1, "closed"), _trimester(2, "closed"), _trimester(3, "active", True)]
+
+
+@pytest.mark.parametrize(
+    "periodo", ["T-I y T-II", "primer y segundo trimestre", "T-I, T-II", "T-I o T-II", "1 y 2"]
+)
+def test_a_text_that_names_two_periods_asks_which(periodo: str):
+    """A tool that reads one period never keeps the first of two silently."""
+    with pytest.raises(Clarify) as asked:
+        resolve_term(TRIMESTERS, periodo)
+    assert asked.value.message == f'"{periodo}" nombra más de un periodo. ¿Cuál?'
+    assert asked.value.options == ["T-I (Primer Trimestre)", "T-II (Segundo Trimestre)"]
+    with pytest.raises(Clarify):
+        resolve_active_term(TRIMESTERS, periodo)
+
+
+@pytest.mark.parametrize(
+    ("periodo", "expected"),
+    [
+        ("T-II", 2),
+        ("segundo trimestre", 2),
+        ("Segundo Trimestre", 2),
+        ("último cerrado", 2),
+        ("actual", 3),
+        ("este trimestre", 3),
+        ("2", 2),
+        ("t-1", 1),
+        (None, 2),  # the last one with levels
+    ],
+)
+def test_a_text_that_names_one_period_reads_as_before(periodo: str | None, expected: int):
+    assert resolve_term(TRIMESTERS, periodo)["sequence"] == expected
+
+
+@pytest.mark.parametrize(
+    ("periodo", "expected"),
+    [
+        ("T-I y T-II", [1, 2]),
+        ("primer y segundo trimestre", [1, 2]),
+        ("1, 2", [1, 2]),
+        ("T-III; T-I", [1, 3]),
+        ("T-I y primer trimestre", [1]),
+        ("T-II", [2]),
+        ("último cerrado y actual", [2, 3]),
+    ],
+)
+def test_several_periods_are_split_deduplicated_and_ordered(periodo: str, expected: list[int]):
+    assert [t["sequence"] for t in resolve_periods(TRIMESTERS, periodo)] == expected
+
+
+def test_an_unknown_part_of_several_periods_answers_with_the_options():
+    with pytest.raises(Clarify) as asked:
+        resolve_periods(TRIMESTERS, "T-I y verano")
+    assert "verano" in asked.value.message
+    assert "T-III (Tercer Trimestre)" in asked.value.options
+
+
+async def test_a_tool_that_reads_one_period_asks_when_given_two(chat_url: str):
+    out = await call(chat_url, "alumnos_con_c", {"periodo": "B-I y B-II"})
+
+    assert "más de un periodo" in out.result["necesita_aclaracion"]
+    assert out.result["opciones"] == ["B-I (Bimestre I)", "B-II (Bimestre II)"]
 
 
 async def test_an_unknown_grade_or_area_answers_with_the_options(chat_url: str):
