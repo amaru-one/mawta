@@ -40,6 +40,7 @@ from chat.eval.checks import (
     run_checks,
     word_count,
 )
+from chat.graph import question_config, question_input
 from chat.llm import LLM
 from chat.prompt import SchoolContext, build_system_prompt, calendar_anchor
 from chat.service import ChatService
@@ -185,7 +186,6 @@ async def ask(
     """One question through the graph, as the route does it, collecting what the checks need.
     Returns the answer, the Langfuse trace id (if any) and the latency."""
     assert ctx.actor_id is not None
-    system = build_system_prompt(school)
     context_text = calendar_anchor(school) if isinstance(school, SchoolContext) else ""
     text: list[str] = []
     calls: list[ToolCall] = []
@@ -193,25 +193,18 @@ async def ask(
     error: str | None = None
     started = time.monotonic()
     with service.tracer.question(
-        thread_key=key, user_id=str(ctx.actor_id), question=question, system=system
+        thread_key=key,
+        user_id=str(ctx.actor_id),
+        question=question,
+        system=build_system_prompt(school),
     ) as trace:
-        config = {
-            "configurable": {
-                "thread_id": key,
-                "system": system,
-                "db": db,
-                "ctx": ctx,
-                "trace": trace,
-                "deps": service.tool_deps(),
-            }
-        }
-        graph_input = {
-            "messages": [{"role": "user", "content": question}],
-            "model_calls": 0,
-            "stop_reason": None,
-        }
+        config = question_config(
+            key=key, school=school, db=db, ctx=ctx, trace=trace, deps=service.tool_deps()
+        )
         try:
-            async for chunk in service.graph.astream(graph_input, config, stream_mode="custom"):
+            async for chunk in service.graph.astream(
+                question_input(question), config, stream_mode="custom"
+            ):
                 kind = chunk["kind"]
                 if kind == "text":
                     text.append(chunk["delta"])

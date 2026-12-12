@@ -254,3 +254,15 @@ def test_chat_eval_takes_the_model_timeout_from_the_flag_or_the_environment(
     monkeypatch.setenv("CHAT_MODEL_TIMEOUT", "240")
     assert timeout() == 240.0
     assert timeout("--model-timeout", "10m") == 600.0
+
+
+async def test_a_call_without_tools_sends_no_tools_key():
+    fake = FakeClient([chunk({"content": "Hola"}, finish="stop")])
+    llm = OpenAICompatLLM(cast(AsyncOpenAI, cast(object, fake)), parse("local:m"), 10)
+
+    await llm.respond("s", [{"role": "user", "content": "hola"}], [], lambda _: None)
+    assert "tools" not in fake.completions.kwargs
+
+    tool = {"type": "function", "function": {"name": "t", "parameters": {"type": "object"}}}
+    await llm.respond("s", [{"role": "user", "content": "hola"}], [tool], lambda _: None)
+    assert fake.completions.kwargs["tools"] == [tool]

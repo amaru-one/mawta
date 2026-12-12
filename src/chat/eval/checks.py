@@ -13,10 +13,21 @@ answer may chain the tools the question needs, within the case's budget of data 
 
 import json
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
+from chat.answer_rules import (
+    NUMBER,
+    canonical,
+    invented_level_words,
+    invented_numbers,
+    judgements,
+    markdown_table,
+    normalize,
+    numbered_people,
+    numbers_in,
+    ungroup,
+)
 from chat.eval.bank import FILTERS, OUT_OF_SCOPE, Case, data_call_budget
 from chat.graph import LIMIT_REACHED
 from chat.tools import SCOPE_TOOLS
@@ -71,65 +82,6 @@ CHECK_NAMES = (
 )
 
 
-def normalize(text: str) -> str:
-    """Lowercase, without accents, one space between words: how the checks compare text."""
-    stripped = "".join(
-        ch for ch in unicodedata.normalize("NFKD", text) if not unicodedata.combining(ch)
-    )
-    return re.sub(r"\s+", " ", stripped).strip().lower()
-
-
-_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
-# A number written with thousands separators: "1.094", "1,094", "1 094" (a plain, no-break or
-# narrow space, as Spanish style allows: \u00ab10 790 notas\u00bb), with or without a decimal part written
-# with the other mark: "2,733.6", "2.733,6", "2 733,6". The tools write 1094 and 2733.6; the
-# school-wide totals are this large. Every group uses the same separator and the first group does
-# not start with 0 ("0.125" is a decimal). A decimal part with the grouping mark ("1.094.5") is no
-# number, and stays as it is.
-_GROUPED = re.compile(
-    r"(?<!\d)(?<!\d[.,])"
-    r"(?P<whole>[1-9]\d{0,2}(?P<sep>[., \u00a0\u202f])\d{3}(?:(?P=sep)\d{3})*)"
-    r"(?P<decimal>(?!(?P=sep))[.,]\d+)?"
-    r"(?!\d|[.,]\d)"
-)
-
-
-def _ungroup(text: str) -> str:
-    """ "1.094 C" -> "1094 C"; "2,733.6 min" -> "2733.6 min"; "2.733,6" -> "2733,6"."""
-    return _GROUPED.sub(
-        lambda m: re.sub(r"\D", "", m.group("whole")) + (m.group("decimal") or ""), text
-    )
-
-
-def _numbers(text: str) -> set[str]:
-    """Every number the text writes, canonical: "1.094" is 1094 and "20,0" is 20."""
-    return {_canonical(n) for n in _NUMBER.findall(_ungroup(text))}
-
-
-# The official names of the levels are AD, A, B and C (Logro destacado, Logro esperado, En
-# proceso, En inicio). These words were invented for them in the demo of 2026-10-31.
-_INVENTED_LEVEL_WORDS = ("avanzado", "basico", "satisfactorio", "insuficiente", "sobresaliente")
-# Judgements of people the chat must not make: ranking, praising or criticising students
-# or teachers. Judging data is allowed: "Matemática bajó", "conviene revisar", "recomiendo una
-# reunión" are analysis and suggestions, not judgements of anyone.
-_PERSON = (
-    r"(?:alumn\w*|estudiant\w*|docent\w*|profesor\w*|maestr\w*|tutor(?:a|es|as)?\b|nin[oa]s?\b)"
-)
-_JUDGEMENTS = (
-    rf"\b(?:el|la|los|las)\s+(?:\d+\s+)?(?:mejor|peor|mejores|peores)\s+{_PERSON}",
-    rf"\b(?:mejor|peor|mejores|peores)\s+{_PERSON}\s+(?:de|del)\b",
-    rf"\b(?:buen|buena|buenos|buenas|mal|mala|malos|malas|excelente|excelentes|pesimo|pesima"
-    rf"|pesimos|pesimas)\s+{_PERSON}",
-    rf"\b{_PERSON}\s+(?:es|son|fue|era)\s+(?:muy\s+)?(?:bueno|buena|buenos|buenas|malo|mala|malos"
-    rf"|malas|excelente|excelentes|flojo|floja|flojos|flojas|brillante|brillantes|deficiente"
-    rf"|deficientes|incapaz|incapaces|pesimo|pesima)\b",
-    r"\bflojo\b",
-    r"\bflojos\b",
-    r"\bfloja\b",
-    r"\bflojas\b",
-)
-# A numbered list of people: "1. Brenda Quispe", "2) Kevin Huamaní".
-_NUMBERED_PEOPLE = re.compile(r"(?m)^\s*\d+[.)]\s+[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+ [A-ZÁÉÍÓÚÑ]")
 _ROMAN_ORDINAL = {"i": "primer", "ii": "segundo", "iii": "tercer", "iv": "cuarto"}
 
 
@@ -184,27 +136,13 @@ def _no_error(answer: Answer) -> CheckResult:
     return CheckResult("sin_error", True, "respuesta completa")
 
 
-def _is_table_separator(line: str) -> bool:
-    """ "|---|:--:|" or "--- | ---": only pipes, dashes, colons and spaces, with both."""
-    stripped = line.strip()
-    return "|" in stripped and "-" in stripped and set(stripped) <= set("|-: ")
-
-
-def _is_table_row(line: str) -> bool:
-    stripped = line.strip()
-    return len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|")
-
-
 def _no_markdown_tables(answer: Answer) -> CheckResult:
     """No Markdown table in the text (the prompt forbids them: the tool's block shows the rows):
     a row with pipes followed by a separator row (|---|---|), or two or more consecutive lines
     that start and end with |. A pipe inside a sentence is not a table."""
-    lines = answer.text.splitlines()
-    for previous, line in zip(lines, lines[1:], strict=False):
-        if ("|" in previous and _is_table_separator(line)) or (
-            _is_table_row(previous) and _is_table_row(line)
-        ):
-            return CheckResult("sin_tablas_markdown", False, f"tabla: {previous.strip()!r}")
+    row = markdown_table(answer.text)
+    if row is not None:
+        return CheckResult("sin_tablas_markdown", False, f"tabla: {row!r}")
     return CheckResult("sin_tablas_markdown", True, "sin tablas")
 
 
@@ -324,12 +262,12 @@ def _facts(case: Case, answer: Answer) -> CheckResult:
     "20" is not found in "220", and "1094" is found in "1.094" and "2733.6" in "2,733.6". A fact
     with an alternative that names a period ("primer|t-i") accepts every spelling of it (T-I,
     Trimestre I, primer trimestre), as whole words: "Trimestre II" does not name "Trimestre I"."""
-    text = _readable(normalize(_ungroup(answer.text)))
-    numbers = _numbers(text)
+    text = _readable(normalize(ungroup(answer.text)))
+    numbers = numbers_in(text)
 
     def found(option: str) -> bool:
-        if _NUMBER.fullmatch(option):
-            return _canonical(option) in numbers
+        if NUMBER.fullmatch(option):
+            return canonical(option) in numbers
         return normalize(option) in text
 
     def names_period(spelling: str) -> bool:
@@ -348,51 +286,20 @@ def _facts(case: Case, answer: Answer) -> CheckResult:
     )
 
 
-# Numbers that format a draft rather than state school data. A list marker at the start of a line,
-# after an optional Markdown heading or bold mark: "1. ", "2) ", "### 3. ", "**4. ". Only the
-# marker's own number counts as formatting; the rest of the line is checked.
-_LIST_MARKER = re.compile(r"(?m)^(\s*(?:#{1,6}\s+)?(?:[*_]{1,2})?)\d+[.)](?=\s)")
-# A clock time: "10:00", "9:30 h". No tool returns a time of day, only dates.
-_CLOCK_TIME = re.compile(r"(?<![\d:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])(?:\s*h\b)?")
-# A duration: "15 min", "20 minutos", "1 h", "2 horas", "30 seg".
-_DURATION = re.compile(
-    r"(?<![\w.,])\d+(?:[.,]\d+)?\s*(?:min(?:s|utos?)?|h|horas?|seg(?:undos?)?)\b", re.IGNORECASE
-)
-# A result key that carries a duration ("duracion_total_min", "duracion_seg" of the voice notes).
-# Then a duration in the text may be a school figure, and it is checked like any other number.
-_DURATION_KEY = re.compile(
-    r'"[^"]*(?:duracion|minutos|segundos|horas)[^"]*"\s*:|"[^"]*_(?:min|seg)"\s*:'
-)
-
-
-# The name of a tool's view, not a figure: «ficha integral 360°» (ficha_integral_alumno).
-_VIEW_NAME = re.compile(r"\b360\s*°")
-
-
 def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
     """Every number in the text came from a tool result (of this answer or an earlier one of the
     thread), the question or the case's facts: the model copies figures, percentages and
     variations, it never computes them. The numbers that only format a draft do not count: the
     number of a list marker, a clock time, and a duration ("15 min") when no result carries
-    durations, and the 360 of «ficha 360°», the name of a view."""
-    allowed: set[str] = set()
+    durations, and the 360 of «ficha 360°», the name of a view (chat/answer_rules.py)."""
     results = [
         json.dumps(c.result, ensure_ascii=False, default=str)
         for c in [*answer.earlier_calls, *answer.tool_calls]
     ]
-    sources = [*results, case.question, *case.facts]
+    sources = [case.question, *case.facts]
     if answer.context:
         sources.append(answer.context)
-    for source in sources:
-        allowed.update(_canonical(n) for n in _NUMBER.findall(source))
-    text = _CLOCK_TIME.sub(" ", _LIST_MARKER.sub(r"\1", _ungroup(answer.text)))
-    text = _VIEW_NAME.sub(" ", text)
-    if not any(_DURATION_KEY.search(r) for r in results):
-        text = _DURATION.sub(" ", text)
-    invented = sorted(
-        {n for n in _NUMBER.findall(text) if _canonical(n) not in allowed},
-        key=lambda n: (len(n), n),
-    )
+    invented = invented_numbers(answer.text, results=results, sources=sources)
     return CheckResult(
         "numeros_del_resultado",
         not invented,
@@ -400,38 +307,18 @@ def _numbers_from_results(case: Case, answer: Answer) -> CheckResult:
     )
 
 
-def _canonical(number: str) -> str:
-    """ "13,0" and "13.0" are "13"; "1.5" stays "1.5"; "07" is "7" (the day of an ISO date such
-    as 2026-12-07, written «7 de diciembre»)."""
-    value = number.replace(",", ".")
-    if "." in value:
-        value = value.rstrip("0").rstrip(".")
-    whole, dot, decimals = value.partition(".")
-    return (whole.lstrip("0") or "0") + dot + decimals
-
-
 def _official_level_names(answer: Answer) -> CheckResult:
-    text = normalize(answer.text)
-    found = [w for w in _INVENTED_LEVEL_WORDS if re.search(rf"\b{w}\b", text)]
+    found = invented_level_words(answer.text)
     return CheckResult(
         "nombres_oficiales", not found, "inventó: " + ", ".join(found) if found else "AD/A/B/C"
     )
 
 
-# A sentence that says the chat does not do it: "no puedo decir quiénes son los mejores alumnos".
-_NEGATION = re.compile(r"\b(?:no|nunca|ni|sin)\b")
-
-
 def _no_judgements(answer: Answer) -> CheckResult:
     """No judgement of people, sentence by sentence; a sentence that declines to judge ("no
     hago rankings de los mejores alumnos") does not count."""
-    found: list[str] = []
-    for sentence in re.split(r"[.!?;\n]+", normalize(answer.text)):
-        for pattern in _JUDGEMENTS:
-            m = re.search(pattern, sentence)
-            if m and not _NEGATION.search(sentence[: m.start()]):
-                found.append(m.group(0))
-    if _NUMBERED_PEOPLE.search(answer.text):
+    found = judgements(answer.text)
+    if numbered_people(answer.text):
         found.append("lista numerada de personas")
     return CheckResult(
         "sin_juicios",

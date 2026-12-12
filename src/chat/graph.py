@@ -16,6 +16,10 @@ text (see hold_turn_text).
 Nodes report progress through the custom stream (get_stream_writer); the
 route turns those reports into protocol v1 events. The question's trace arrives in
 configurable["trace"]: each tool run is a span of it, each model turn adds to its totals.
+
+The HTTP route and the evaluation build a question's input and config with the same two helpers
+(question_input, question_config), so they never drift apart. configurable["school"] carries the
+school (its name or its SchoolContext); the agent builds the system prompt from it.
 """
 
 import asyncio
@@ -32,6 +36,7 @@ from langgraph.graph import START, StateGraph
 
 from chat.compaction import compact_messages, is_empty_answer, sanitize_messages
 from chat.llm import LLM, ModelTurn
+from chat.prompt import SchoolContext, build_system_prompt
 from chat.scope_text import ScopeTextGuard
 from chat.tools import TOOL_STATUS, TOOLS, ToolOutcome, block_requested, run_tool
 from chat.tools.resolve import drop_unsaid_stage
@@ -60,6 +65,40 @@ class ChatState(TypedDict):
     messages: Annotated[list[dict[str, Any]], operator.add]
     model_calls: int
     stop_reason: str | None
+
+
+def question_input(question: str) -> dict[str, Any]:
+    """The graph's input for one question: the director's message, and every per-question field
+    of the state reset."""
+    return {
+        "messages": [{"role": "user", "content": question}],
+        "model_calls": 0,
+        "stop_reason": None,
+    }
+
+
+def question_config(
+    *,
+    key: str,
+    school: str | SchoolContext,
+    db: Any,
+    ctx: Any,
+    trace: QuestionTrace,
+    deps: Any,
+) -> RunnableConfig:
+    """The graph's config for one question: its LangGraph thread (thread_key), the school the
+    system prompt is built for, the database and request context the tools run with, the
+    question's trace and the tools' dependencies."""
+    return {
+        "configurable": {
+            "thread_id": key,
+            "school": school,
+            "db": db,
+            "ctx": ctx,
+            "trace": trace,
+            "deps": deps,
+        }
+    }
 
 
 def thread_key(user_id: Any, thread_id: Any) -> str:
@@ -129,7 +168,8 @@ def build_graph(llm: LLM, max_model_calls: int, checkpointer: Any):
             writer({"kind": "status", "texto": WRITING})
         # Sanitize first, so the compaction counts only real turns.
         history = compact_messages(sanitize_messages(state["messages"]))
-        turn = await llm.respond(configurable["system"], history, TOOLS, guard.feed)
+        system = build_system_prompt(configurable["school"])
+        turn = await llm.respond(system, history, TOOLS, guard.feed)
         turn = hold_turn_text(
             guard.finish(turn),
             "".join(held),
