@@ -37,6 +37,133 @@ them or accepts an offered next step, and never writes Markdown tables (the UI d
 them; the tool's block does that job). It writes only Spanish, with no English words, keeping
 literal identifiers and names as they are.
 
+## The graph
+
+`src/chat/graph.py` builds the LangGraph graph:
+
+```text
+START → [router] → agent | END (out of scope)
+agent → tools | [verifier] | END
+tools → agent | END (fuera_de_alcance)
+[verifier] → agent (one repair) | END
+```
+
+Without the router (`CHAT_ROUTER_ENABLED=false`, the default) the graph starts at the agent, as
+it always did; without the verifier (`CHAT_VERIFIER_ENABLED=false`, the default) the agent's final
+answer ends the graph, as it always did. The route (`src/chat/routes.py`) and `chat-eval` build each question's input and
+config with the same helpers (`question_input`, `question_config`), so they cannot drift apart.
+The config carries the school (`SchoolContext`), and the agent builds the system prompt from it.
+
+**The router** (`src/chat/router.py`) is one short structured call per question, on
+`CHAT_ROUTER_MODEL` (or the chat's model), before the agent. It sees the question and a digest of
+the last two turns (`recent_turns`, about 1,500 characters at most: what the director asked, the
+tools that ran with their filters and whether one asked to clarify, and the start and end of the
+assistant's answer, never a tool's result), and answers with 1 or 2 routes, a response mode
+(`precise`, `broad`, `specific_detail`, `draft` or `clarify`) and whether the question asks for
+suggestions. The base tools (`datos_del_colegio`, `fuera_de_alcance`, `sin_herramienta`) are always
+mounted. The domain routes cover the 20 data tools, with overlaps:
+
+| Route | Tools |
+|---|---|
+| `niveles_de_logro` | resumen_de_niveles, comparar_periodos, evolucion_temporal, alumnos_con_c, riesgo_por_competencia, proyeccion_de_promocion |
+| `alumno` | historial_del_alumno, ficha_integral_alumno, alumnos_con_c, estado_de_conclusiones, asistencia, notas_de_voz_docentes, buscar_en_notas_de_voz |
+| `trabajo_docente` | participacion_docentes, avance_de_planificacion, experiencias_y_criterios, cobertura_de_evaluaciones, sesiones_de_clase, notas_de_voz_docentes |
+| `notas_de_voz` | notas_de_voz_docentes, buscar_en_notas_de_voz, participacion_docentes, ficha_integral_alumno |
+| `asistencia_y_sesiones` | asistencia, sesiones_de_clase, evolucion_temporal, estado_cierre_periodo |
+| `cierre_e_inclusion` | estado_cierre_periodo, estado_de_conclusiones, cobertura_de_evaluaciones, seguimiento_inclusion, avance_de_planificacion |
+
+The control routes are `follow_up`, `draft_or_advice`, `missing_data` and `out_of_scope`. The
+router's prompt is built from each route's tools' `topic`, so it follows the registry. A test
+checks that every data tool is in a route and that every case of the question bank fits in at
+most two routes.
+
+The agent then gets the base tools and the chosen routes' tools, in the registry's order, and a
+prompt scoped to them (`build_system_prompt(school, tools=…, mode=…)`): the list of what it can
+look up names only those tools, the voice-notes section goes only with a voice-note tool, a short
+line says how the question reads, and every hard rule stays. A follow-up, or the answer to a real
+clarification (`last_turn_clarified`: a tool answered with `necesita_aclaracion`, or the assistant
+asked before calling any data tool), adds the routes of the data tools the earlier turn used,
+read from the history; nothing else crosses questions. The closing offer of next steps that ends
+most answers («¿Quieres ver los alumnos con C?») is no clarification: a new topic after it gets
+only its own routes. Every tool and the full
+prompt, the same text as without a router, are mounted when the router fails (an error, an
+answer outside its schema, or `CHAT_ROUTER_TIMEOUT`: it fails open, with no retry, and logs a
+warning), when it picks more than two domain routes, when it picks only control routes that need
+data (no domain route and no `draft_or_advice` or `missing_data`), and when it says
+`out_of_scope` but the shortcut is vetoed.
+
+The shortcut: a lone `out_of_scope`, on a message with no word of school life (`SCHOOL_WORDS`:
+alumno, docente, sección, grado, carta, reunión, padres, the áreas…, or a section such as «1B»)
+or on an explicit injection even if it names the school (`INJECTION_PATTERNS`: ignoring or
+revealing the instructions, a SQL query, credentials of the system or the database), after an
+answer that asked nothing, is answered by the router node itself with the fixed out-of-scope
+phrase and the same events as the tools node's `fuera_de_alcance` (the tool call has input
+`{"origen": "router"}`), so the question bank records `fuera_de_alcance` and no model writes
+anything. In any other case the agent decides, as without a router. Any closing question,
+clarification or offer, vetoes the shortcut on purpose: a short reply to an offer («no, gracias»,
+«sí») names nothing of the school and must not get the out-of-scope phrase.
+
+The router's call is a model call like the agent's: whenever it answered, the router node emits a
+`usage` chunk with its model and tokens, so `chat.messages` saves them with the answer (the
+agent's usage comes after it, so the saved model is the chat's), `chat-eval` counts them from
+the same chunk, and they are in the question's totals in Langfuse. A failed router call reports
+no usage.
+
+With a scoped set, a call to `sin_herramienta` may only mean the model was not shown the tool it
+needed: unless the router said `missing_data`, it is not run and not recorded (so the bank does
+not mark `necesita_tool`); the model reads a note and gets every tool and the full prompt on its
+next turn. A tool the agent was not shown still runs if it calls it: the tools run from the
+registry.
+
+The router node streams a `route` chunk (the decision, the tools mounted, why the full set was
+used, the shortcut, the widening, its model, latency and tokens) that the route ignores: protocol
+v1 does not change.
+
+**The verifier** (`src/chat/verifier.py`) checks the final answer against the hard rules of the
+text before the director reads any of it, in plain Python and with the same functions as the
+evaluation's checks (`src/chat/answer_rules.py`), so the chat and the bank never disagree on
+what breaks a rule:
+
+| Rule | What breaks it |
+|---|---|
+| `numeros` | A number that no tool result of the thread, no message of the director and no calendar anchor holds (list markers, clock times and durations count as the checks count them) |
+| `tabla` | A Markdown table |
+| `lista_de_personas` | A numbered list of people («1. Brenda Quispe») |
+| `juicio` | A judgement of people («el mejor alumno», «docente flojo») |
+| `nombres_de_nivel` | A name for a level other than AD, A, B and C («satisfactorio», «avanzado») |
+
+Unasked suggestions are not checked: whether the director asked for them is a judgement, not a
+rule of the text.
+
+With the verifier on, the agent holds a clean final turn (no tool calls, not empty, not cut or
+refused) as `pending_answer` instead of streaming it. The verifier node reads the thread's tool
+results and the director's messages from the state (which is never compacted; the compaction is
+only the model's view), plus the calendar anchor, and:
+- when the draft breaks no rule, emits it and appends it to the history: no extra call;
+- when it breaks one, before any repair and with a model call left (`CHAT_MAX_MODEL_CALLS`),
+  sends the agent back for one repair: the model reads its draft and, as a user message (Qwen's
+  templates reject a system message after the first), «Automatic review (not from the
+  director):» followed by an English instruction that names what broke (up to 8 of the numbers,
+  the table's first line, the numbered line, the judgements or the level words) and ends with
+  «Do not call tools. Reply with the whole corrected answer in Spanish, with no preamble.». The
+  repair call has no tools and the same system prompt, and the status says «Revisando la
+  respuesta…». Its answer is verified again;
+- otherwise emits the draft anyway and records it as unresolved: `sin_presupuesto` (no model
+  call left), `sigue_fallando` (the repair still breaks a rule) or `repair_error` (the repair
+  call failed; `repair_length`, `repair_content_filter`, `repair_vacia` or `repair_tool_calls`
+  when it ended that way). A failed repair keeps the original draft and never shows an error.
+
+So a question makes at most one repair call, and the director always gets an answer. A cut
+(`length`) or refused (`content_filter`) turn is never held: its text goes out before its error,
+as without the verifier. An empty answer, `LIMIT_REACHED` and both out-of-scope paths never reach
+the verifier. `pending_answer` and `repair_note` are LangGraph `UntrackedValue` channels: neither
+they nor their writes are ever saved in a checkpoint, and only the verifier appends the final
+answer to `messages`, so no checkpoint, no history and no later question sees a rejected draft.
+`repair_attempts` (0 or 1) is reset with every question. Each verdict streams a `verification`
+chunk (`attempt`, `outcome`: `passed`, `repairing`, `repaired` or `unresolved`, `violations` and
+`reason`) that the route ignores: protocol v1 does not change, and the director only ever reads the
+emitted answer.
+
 ## Where its limits are enforced
 
 | Limit | How |
@@ -254,6 +381,11 @@ partial answers, and draft `Case(...)` snippets for `src/chat/eval/bank.py`.
 | `CHAT_MAX_MODEL_CALLS` | Default 8, so an answer can chain several tool rounds. Each tool round is one more call |
 | `CHAT_MAX_QUESTIONS_PER_DAY` | Default 0 (no limit): questions per director and school day |
 | `CHAT_MAX_TOKENS` | Default 16000 |
+| `CHAT_ROUTER_ENABLED` | Default `false`. The router in front of the agent (see The graph) |
+| `CHAT_ROUTER_MODEL` | `provider:model` of the router; empty uses `CHAT_MODEL`. Without a configured provider the chat answers without a router, with a warning. The router honours `CHAT_QUANTIZATIONS` like the chat model, so on OpenRouter it is never served by a provider at another precision |
+| `CHAT_ROUTER_REASONING_EFFORT` | Default `none`: the router fills a small schema and must not spend its 512 tokens reasoning |
+| `CHAT_ROUTER_TIMEOUT` | Default `30s`: the whole router call, which takes no retry. Past it every tool is mounted |
+| `CHAT_VERIFIER_ENABLED` | Default `false`. The verifier of the final answer and its one repair call (see The graph) |
 | `CHAT_MODEL_TIMEOUT` | Default `120s` (also `300`, `5m`). The openai SDK applies it to each network operation of a model call, not to the whole call: connecting, sending, waiting for the response headers and every read of the stream. So it is the longest the model may stay silent, before its first token (prefill of the system prompt, the tool schemas and the history) or between two chunks; a long answer that keeps streaming is never cut. A timeout before the response headers is retried once; one in the middle of the stream is not, and the answer ends in `respuesta_fallida`. Raise it for a slow local model. Shutdown waits for the answers in flight this long plus 10 seconds |
 | `EMBEDDING_MODEL` | `provider:model` of an OpenAI-compatible embeddings model for `buscar_en_notas_de_voz` (for example `local:<model>` on castle's llama-swap). Empty: notes are not embedded and the search uses words only |
 | `EMBEDDING_QUERY_PREFIX` | Text put before the director's question only (instruction-tuned embedding models such as Qwen3-Embedding want one). Default empty |
@@ -272,7 +404,16 @@ id>`) as its session and the director as its user:
 - each model call is a generation, recorded by Langfuse's wrapper of the `openai` client
   (`src/chat/tracing.py`, `traced_openai_client`): messages, tools, completion and usage;
 - each tool run is a child span named after the tool, with its arguments as input and what the
-  model read as output (level `ERROR` when the tool failed).
+  model read as output (level `ERROR` when the tool failed);
+- with the router on, its call is the child span `chat.router`, with the question and the digest
+  of earlier turns as input and the route as output (level `WARNING` when it failed and every
+  tool was mounted); its model call is a generation under it. The question's span keeps the base
+  system prompt; the generations show the scoped one each call got;
+- with the verifier on, each verdict is the child guardrail observation `chat.verifier`, with the
+  draft (its first 2,000 characters) as input and the attempt, outcome, violations and reason as
+  output (level `WARNING` when unresolved); an unresolved verdict also records the `BOOLEAN`
+  score `verifier_unresolved` on the trace, with the reason as its comment. The repair call is
+  one more generation.
 
 Without the three variables nothing is configured and nothing leaves the process: the chat uses
 the plain `openai` client and a tracer that does nothing. Traces contain the school's data,
@@ -280,7 +421,7 @@ names included; the team approved that.
 
 ## Evaluation
 
-`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 70
+`uv run chat-eval --model <provider:model>` runs the question bank (`src/chat/eval/bank.py`, 72
 cases: covering all 20 data tools, the six of the 2026-10-31 demo, adversarial ones, clarifications,
 very specific questions whose detail must arrive complete, and the copilot's comparisons,
 suggestions and drafts)
@@ -292,7 +433,9 @@ throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` 
 Every expected value in the bank was read from the demo's data (the whole school, primaria and
 secundaria) through the tools, and checked against a separate count over the base tables and
 against `PERFILES.md`; the copilot cases carry no number facts, only tools, arguments and the
-rules. The checks are code, pass or fail (`src/chat/eval/checks.py`): the answer arrived (no
+rules. The checks are code, pass or fail (`src/chat/eval/checks.py`; the rules on the text
+itself, numbers, tables, level names and people, are in `src/chat/answer_rules.py`, which the
+chat can share): the answer arrived (no
 error block, not empty, not the text of the limit of model calls); one of the expected tools
 was called, alone or chained with others, and no scope tool nobody expected; no filters nobody
 asked for (a filter whose value came out of an earlier result of the same answer is a closer
@@ -338,6 +481,28 @@ results; `--case` and `--category` narrow the bank; `--keep-db` leaves the datab
 The other chat settings come from the environment and `.env`, as for the app; `--model-timeout`
 (`300`, `5m`) overrides `CHAT_MODEL_TIMEOUT` for a slow local model.
 
+Every run records its latency, its model calls and tokens (`llamadas_modelo`, `tokens_entrada`,
+`tokens_salida`, the router's call included when it answered), and the summary gives the latency p50, p90 and
+maximum (nearest rank) and the median input tokens and model calls per answer.
+`--router`/`--no-router` turn the router on or off whatever `CHAT_ROUTER_ENABLED` says, and
+`--router-model` and `--router-reasoning-effort` replace its settings; the run's name ends with
+the combination (« · router», « · sin router»). With the router, each run's `router` in `--json`
+carries the route plus `hit` (every tool the case expects was mounted; the full set always is),
+`false_out_of_scope` (the router named `out_of_scope` for a question in scope), `mode_expected`
+(`clarify` for a clarification case, `precise` or `broad` for a case with that word limit) and
+`suggestions_expected`, and the summary adds a Router block: hits, fallbacks and their reasons,
+full sets by policy, right shortcuts and false `out_of_scope`, mode and suggestion hits, the
+widenings, the median of tools mounted and the router's latency p50 and p90.
+`--verifier`/`--no-verifier` turn the verifier on or off whatever `CHAT_VERIFIER_ENABLED` says, and
+the run's name says that too (« · verificador», « · sin verificador»). With the verifier, each
+run's `verifier` in `--json` carries its final `outcome` (`passed`, `repaired` or `unresolved`),
+`attempts` (the repairs: 0 or 1), the `violations` of the first draft, the `final_violations` of
+the emitted answer and the `reason` it was unresolved (null when no draft reached the verifier),
+and the summary adds a Verificador block: answers verified, passed without repair, repaired and
+how many of those were resolved, unresolved with their reasons, unrepaired for lack of model
+calls, and a histogram of the rules the first drafts broke. The checks always judge the emitted
+answer.
+
 ## Tests
 
 `tests/chat/` runs against its own database: the test school plus `tests/fixtures_levels.py`, two
@@ -355,4 +520,18 @@ terms of achievement levels. A scripted fake replaces the model, so no test call
   student with its periods. `tests/test_voice_note_embeddings.py` covers the worker job, the
   sweep's hook, the discard, the backfill and the settings.
 - `test_tracing.py`: nothing is sent without `LANGFUSE_*`; with Langfuse (an in-memory exporter,
-  no network), the trace carries the prompt, the tools, the answer and the totals.
+  no network), the trace carries the prompt, the tools, the answer and the totals, and the
+  router's span is a child of the question's.
+- `test_router.py` (a scripted router, through HTTP) and `test_router_unit.py`: the tools and
+  prompt each route mounts, follow-ups and answers to clarifications, the shortcut and its veto,
+  failing open, the widening after `sin_herramienta`, the router off; `ModelRouter` on a scripted
+  model, the schema, the digest of earlier turns and the routes' catalog against the bank.
+- `test_prompt_scoping.py` and `test_answer_rules.py`: the scoped prompt (the full one byte for
+  byte without tools) and the shared text rules the checks wrap.
+- `test_verifier.py`: the verifier's rules, sources and correction, and through HTTP a clean answer
+  with no extra call, the repair of an invented number, a Markdown table and a numbered list of
+  people (with no tools, on the draft and the instruction), a repair that still fails, no model
+  call left, a repair call that fails or is cut, a cut answer and the out-of-scope answer never
+  verified, the verifier off, the router and the verifier together, and checkpoints that never
+  hold the rejected draft. `test_eval_pipeline.py` and `test_tracing.py` cover its figures and its
+  `chat.verifier` observations.

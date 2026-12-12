@@ -15,7 +15,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from agent.llm.providers import Endpoints, client_for, parse
 from chat.service import ChatService
 from chat.tracing import LangfuseTracer, NoTracer, traced_openai_client
-from tests.chat.conftest import ANA, FakeLLM, Session, text_turn, tool_turn
+from tests.chat.conftest import ANA, FakeLLM, FakeRouter, Session, decision, text_turn, tool_turn
 from tests.chat.test_ask import ask
 from tests.conftest import Databases, make_settings
 
@@ -183,3 +183,120 @@ async def test_parallel_tools_keep_question_span_as_parent(
         tool_span = spans[tool_name]
         assert tool_span.parent is not None
         assert tool_span.parent.span_id == question.context.span_id
+
+
+async def test_the_router_is_a_child_span_of_the_question_and_a_fallback_a_warning(
+    chat_client_for: Any,
+    session: Session,
+    fake_llm: FakeLLM,
+    langfuse: tuple[LangfuseTracer, InMemorySpanExporter],
+):
+    tracer, exporter = langfuse
+    exporter.clear()
+    router = FakeRouter()
+    client: httpx.AsyncClient = await chat_client_for(
+        fake_llm, chat_tracer=tracer, chat_router=router, chat_router_enabled=True
+    )
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    router.script(decision("niveles_de_logro"), RuntimeError("down"))
+    fake_llm.script(
+        tool_turn(), text_turn("Tres secciones: 2do A, 3ro A y 5to B."), text_turn("Hay dos.")
+    )
+
+    await ask(client, me, thread["id"], "¿Qué secciones tiene mi colegio?")
+    await ask(client, me, thread["id"], "¿Y cuántos tutores?")
+    tracer.flush()
+
+    finished = exporter.get_finished_spans()
+    questions = [s for s in finished if s.name == "chat.question"]
+    routers = [s for s in finished if s.name == "chat.router"]
+    assert len(questions) == 2 and len(routers) == 2
+    for question, routed in zip(questions, routers, strict=True):
+        assert routed.parent is not None and question.context is not None
+        assert routed.parent.span_id == question.context.span_id
+    first, second = (_text(s) for s in routers)
+    assert "¿Qué secciones tiene mi colegio?" in first and "niveles_de_logro" in first
+    assert "WARNING" not in first
+    assert "WARNING" in second and "error:RuntimeError" in second
+    assert "Director: ¿Qué secciones tiene mi colegio?" in second, "the digest is its input"
+    # The question's totals count the router's call (900/15) next to the agent's (100/10 and
+    # 150/20); a failed router made no call to count.
+    q1, q2 = (_text(s) for s in questions)
+    assert 'model_calls": 3' in q1 and 'input_tokens": 1150' in q1 and 'output_tokens": 45' in q1
+    assert 'model_calls": 1' in q2 and 'input_tokens": 150' in q2
+
+
+async def test_each_verdict_is_a_guardrail_child_of_the_question(
+    chat_client_for: Any,
+    session: Session,
+    fake_llm: FakeLLM,
+    langfuse: tuple[LangfuseTracer, InMemorySpanExporter],
+):
+    tracer, exporter = langfuse
+    exporter.clear()
+    client: httpx.AsyncClient = await chat_client_for(
+        fake_llm, chat_tracer=tracer, chat_verifier_enabled=True
+    )
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        tool_turn(),
+        text_turn("Tu colegio tiene 4817 alumnos."),
+        text_turn("Tres secciones: 2do A, 3ro A y 5to B."),
+    )
+
+    await ask(client, me, thread["id"], "¿Qué secciones tiene mi colegio?")
+    tracer.flush()
+
+    finished = exporter.get_finished_spans()
+    question = next(s for s in finished if s.name == "chat.question")
+    verdicts = [s for s in finished if s.name == "chat.verifier"]
+    assert len(verdicts) == 2
+    for verdict in verdicts:
+        assert verdict.parent is not None and question.context is not None
+        assert verdict.parent.span_id == question.context.span_id
+    repairing, repaired = (_text(s) for s in verdicts)
+    assert "guardrail" in repairing
+    assert '"outcome": "repairing"' in repairing and "4817" in repairing, "the draft is kept"
+    assert '"outcome": "repaired"' in repaired and "WARNING" not in repaired
+    assert 'model_calls": 3' in _text(question)
+
+
+async def test_an_unresolved_verdict_is_a_warning_and_a_score(
+    chat_client_for: Any,
+    session: Session,
+    fake_llm: FakeLLM,
+    langfuse: tuple[LangfuseTracer, InMemorySpanExporter],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    tracer, exporter = langfuse
+    exporter.clear()
+    # The score goes to Langfuse's API, not to the exporter: kept here, so nothing is sent.
+    scores: list[dict[str, Any]] = []
+    monkeypatch.setattr(tracer.client, "create_score", lambda **score: scores.append(score))
+    client: httpx.AsyncClient = await chat_client_for(
+        fake_llm, chat_tracer=tracer, chat_verifier_enabled=True, chat_max_model_calls=2
+    )
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(tool_turn(), text_turn("Tu colegio tiene 4817 alumnos."))
+
+    await ask(client, me, thread["id"], "¿Qué secciones tiene mi colegio?")
+    tracer.flush()
+
+    finished = exporter.get_finished_spans()
+    verdict = next(s for s in finished if s.name == "chat.verifier")
+    text = _text(verdict)
+    assert "WARNING" in text and "sin_presupuesto" in text and '"unresolved"' in text
+    question = next(s for s in finished if s.name == "chat.question")
+    assert question.context is not None
+    assert scores == [
+        {
+            "trace_id": format(question.context.trace_id, "032x"),
+            "name": "verifier_unresolved",
+            "value": 1.0,
+            "data_type": "BOOLEAN",
+            "comment": "sin_presupuesto",
+        }
+    ]

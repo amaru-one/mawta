@@ -10,9 +10,11 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionChunk
 from pydantic import SecretStr, ValidationError
 
+from agent.llm.openai_compat import OpenAICompat
 from agent.llm.providers import parse
 from chat.eval.runner import EvalDatabase
 from chat.llm import OpenAICompatLLM
+from chat.router import ModelRouter
 from chat.service import ChatService
 from cli import chat_eval
 from settings import Settings
@@ -254,3 +256,155 @@ def test_chat_eval_takes_the_model_timeout_from_the_flag_or_the_environment(
     monkeypatch.setenv("CHAT_MODEL_TIMEOUT", "240")
     assert timeout() == 240.0
     assert timeout("--model-timeout", "10m") == 600.0
+
+
+async def test_a_call_without_tools_sends_no_tools_key():
+    fake = FakeClient([chunk({"content": "Hola"}, finish="stop")])
+    llm = OpenAICompatLLM(cast(AsyncOpenAI, cast(object, fake)), parse("local:m"), 10)
+
+    await llm.respond("s", [{"role": "user", "content": "hola"}], [], lambda _: None)
+    assert "tools" not in fake.completions.kwargs
+
+    tool = {"type": "function", "function": {"name": "t", "parameters": {"type": "object"}}}
+    await llm.respond("s", [{"role": "user", "content": "hola"}], [tool], lambda _: None)
+    assert fake.completions.kwargs["tools"] == [tool]
+
+
+def test_the_router_is_off_by_default_and_reuses_the_chat_model(monkeypatch: pytest.MonkeyPatch):
+    for name in (
+        "CHAT_ROUTER_ENABLED",
+        "CHAT_ROUTER_MODEL",
+        "CHAT_ROUTER_REASONING_EFFORT",
+        "CHAT_ROUTER_TIMEOUT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    cfg = Settings(**BASE, chat_model="local:qwen")
+    assert not cfg.chat_router_enabled
+    assert (cfg.chat_router_reasoning_effort, cfg.chat_router_timeout) == ("none", 30.0)
+    assert str(cfg.chat_router_model_ref()) == "local:qwen"
+    assert Settings(**BASE).chat_router_model_ref() is None
+
+    monkeypatch.setenv("CHAT_ROUTER_ENABLED", "true")
+    monkeypatch.setenv("CHAT_ROUTER_MODEL", "openrouter:qwen/qwen3-8b")
+    monkeypatch.setenv("CHAT_ROUTER_TIMEOUT", "10s")
+    cfg = Settings(**BASE, chat_model="local:qwen")
+    assert cfg.chat_router_enabled and cfg.chat_router_timeout == 10.0
+    assert str(cfg.chat_router_model_ref()) == "openrouter:qwen/qwen3-8b"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"chat_router_model": "qwen"},
+        {"chat_router_model": "anthropic:claude"},
+        {"chat_router_reasoning_effort": "max"},
+        {"chat_router_timeout": 0},
+    ],
+)
+def test_the_router_settings_are_validated(bad: dict[str, Any]):
+    with pytest.raises(ValidationError):
+        Settings(**BASE, **bad)
+
+
+async def _service(**settings: Any) -> ChatService:
+    """ChatService.start without a database (see _chat_client)."""
+    cfg = Settings(
+        **BASE,
+        chat_model="local:qwen",
+        local_llm_url="http://127.0.0.1:9/v1",
+        embedding_model="",
+        langfuse_host="",
+        **settings,
+    ).model_copy(update={"langgraph_database_url": ""})
+    service = ChatService(cfg)
+    async with AsyncExitStack() as stack:
+        await service.start(stack)
+    return service
+
+
+async def test_the_router_gets_its_own_client_with_no_retry():
+    assert (await _service()).router is None, "off by default"
+
+    service = await _service(chat_router_enabled=True, chat_router_timeout=12.0)
+    router = service.router
+    assert isinstance(router, ModelRouter) and isinstance(router.model, OpenAICompat)
+    assert router.model.name == "local:qwen"
+    client = router.model._client  # pyright: ignore[reportPrivateUsage]
+    assert client is not None and client.max_retries == 0 and client.timeout == 12.0
+    assert router.model._reasoning_effort == "none"  # pyright: ignore[reportPrivateUsage]
+
+
+async def test_the_router_honours_the_chat_quantizations():
+    # On OpenRouter the router must not land on an fp4/int4 provider the chat model avoids.
+    service = await _service(chat_router_enabled=True, chat_quantizations=["fp8", "fp16", "bf16"])
+    router = service.router
+    assert isinstance(router, ModelRouter) and isinstance(router.model, OpenAICompat)
+    quantizations = router.model._quantizations  # pyright: ignore[reportPrivateUsage]
+    assert quantizations == ("fp8", "fp16", "bf16")
+
+
+async def test_a_router_without_a_configured_provider_is_left_out(
+    caplog: pytest.LogCaptureFixture,
+):
+    service = await _service(chat_router_enabled=True, chat_router_model="openrouter:qwen/qwen3-8b")
+    assert service.router is None
+    assert "answers without a router" in caplog.text
+
+
+def test_chat_eval_takes_the_router_from_the_flags_or_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.chdir(tmp_path)  # no .env: only what this test sets
+    for name in (
+        "CHAT_ROUTER_ENABLED",
+        "CHAT_ROUTER_MODEL",
+        "CHAT_ROUTER_REASONING_EFFORT",
+        "CHAT_VERIFIER_ENABLED",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    db = EvalDatabase("x", "postgres://a", "postgres://b", "postgres://c", "postgres://d")
+
+    def settings(*argv: str) -> Settings:
+        args = chat_eval._parser().parse_args(["--model", "local:qwen", *argv])  # pyright: ignore[reportPrivateUsage]
+        return chat_eval.eval_settings(args, db)
+
+    assert not settings().chat_router_enabled
+    assert chat_eval.run_suffix(settings()) == " · sin router · sin verificador"
+    monkeypatch.setenv("CHAT_ROUTER_ENABLED", "true")
+    assert settings().chat_router_enabled
+    assert chat_eval.run_suffix(settings()) == " · router · sin verificador"
+    assert not settings("--no-router").chat_router_enabled
+    cfg = settings("--router", "--router-model", "local:small", "--router-reasoning-effort", "low")
+    assert cfg.chat_router_enabled and cfg.chat_router_model == "local:small"
+    assert cfg.chat_router_reasoning_effort == "low"
+    assert chat_eval.run_suffix(cfg) == " · router local:small · sin verificador"
+
+
+def test_the_verifier_is_off_by_default_and_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("CHAT_VERIFIER_ENABLED", raising=False)
+    assert not Settings(**BASE).chat_verifier_enabled
+    monkeypatch.setenv("CHAT_VERIFIER_ENABLED", "true")
+    assert Settings(**BASE).chat_verifier_enabled
+
+
+def test_chat_eval_takes_the_verifier_from_the_flags_or_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.chdir(tmp_path)  # no .env: only what this test sets
+    for name in ("CHAT_ROUTER_ENABLED", "CHAT_ROUTER_MODEL", "CHAT_VERIFIER_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+    db = EvalDatabase("x", "postgres://a", "postgres://b", "postgres://c", "postgres://d")
+
+    def settings(*argv: str) -> Settings:
+        args = chat_eval._parser().parse_args(["--model", "local:qwen", *argv])  # pyright: ignore[reportPrivateUsage]
+        return chat_eval.eval_settings(args, db)
+
+    assert not settings().chat_verifier_enabled
+    assert settings("--verifier").chat_verifier_enabled
+    assert chat_eval.run_suffix(settings("--verifier")) == " · sin router · verificador"
+    monkeypatch.setenv("CHAT_VERIFIER_ENABLED", "true")
+    assert settings().chat_verifier_enabled
+    assert not settings("--no-verifier").chat_verifier_enabled
+    assert chat_eval.run_suffix(settings("--router")) == " · router · verificador"

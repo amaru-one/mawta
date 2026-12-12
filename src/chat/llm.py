@@ -73,6 +73,10 @@ class OpenAICompatLLM:
         tools: list[dict[str, Any]],
         on_text: Callable[[str], None],
     ) -> ModelTurn:
+        # No tools, no `tools` key: some servers reject an empty list.
+        with_tools: dict[str, Any] = (
+            {"tools": cast(list[ChatCompletionToolParam], tools)} if tools else {}
+        )
         stream = await self.client.chat.completions.create(
             model=self.ref.model,
             max_tokens=self.max_tokens,
@@ -82,10 +86,10 @@ class OpenAICompatLLM:
                 {"role": "system", "content": system},
                 *cast(list[ChatCompletionMessageParam], messages),
             ],
-            tools=cast(list[ChatCompletionToolParam], tools),
             stream=True,
             stream_options={"include_usage": True},
             extra_body=extra_body(self.ref, self.reasoning_effort, self.quantizations),
+            **with_tools,
         )
         text: list[str] = []
         calls: dict[int, dict[str, Any]] = {}

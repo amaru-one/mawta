@@ -486,6 +486,24 @@ async def test_a_local_model_reads_the_answers_schema_in_its_instructions():
             assert system.endswith(json.dumps(sent, ensure_ascii=False))
 
 
+async def test_quantizations_keep_an_openrouter_model_to_those_precisions():
+    from agent.llm import Request, Tool
+
+    req = Request(system=[], prompt="x", tool=Tool("t", "d", {}), max_tokens=10)
+    client, completions = _capturing_client()
+    await OpenAICompat(parse("openrouter:m"), client, "none", ("fp8", "bf16")).generate(req)
+    provider = completions.request["extra_body"]["provider"]
+    assert provider["quantizations"] == ["fp8", "bf16"] and provider["sort"] == "price"
+    # Without quantizations, no limit is sent (the other agents keep today's request).
+    client, completions = _capturing_client()
+    await OpenAICompat(parse("openrouter:m"), client).generate(req)
+    assert "quantizations" not in completions.request["extra_body"]["provider"]
+    # A local server gets no provider block at all.
+    client, completions = _capturing_client()
+    await OpenAICompat(parse("local:m"), client, "", ("fp8",)).generate(req)
+    assert "provider" not in (completions.request.get("extra_body") or {})
+
+
 async def test_unconfigured_model_fails_permanently():
     from agent.llm import Request, Tool
 

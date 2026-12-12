@@ -6,8 +6,16 @@ from the tools' registry (chat.tools.TOPICS): a new tool appears in it by being 
 
 SYSTEM_PROMPT keeps a {school} placeholder; build_system_prompt(school) fills it, and when given
 a SchoolContext also attaches the school's current date and active period as a calendar anchor.
+
+build_system_prompt can also scope the prompt to the tools mounted for one question (tools=...):
+the list of what the chat can look up then names only those tools, the voice-notes section goes
+only with a voice-note tool, and a short line says how the question reads (mode=...). The hard
+rules (data accuracy, the CNEB, people, charts and tables, follow-ups, analysis, scope, ambiguity,
+the answer and the calendar) are in every variant. Without tools the prompt is the full one.
 """
 
+import functools
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
 
@@ -212,8 +220,13 @@ SECTIONS: tuple[str, ...] = (
 )
 
 
-def _topics() -> str:
-    return "\n".join(f"- {name}: {topic}" for name, topic in TOPICS.items())
+def _topics(names: Iterable[str] | None = None) -> str:
+    """One line per tool that looks something up, in the registry's order: every one, or only
+    the ones in `names`."""
+    wanted = None if names is None else set(names)
+    return "\n".join(
+        f"- {name}: {topic}" for name, topic in TOPICS.items() if wanted is None or name in wanted
+    )
 
 
 CALENDAR = """Calendar reference
@@ -249,9 +262,79 @@ _REST_WITH_TOPICS = "\n\n".join(SECTIONS[1:]).replace(
 SYSTEM_PROMPT = f"{ROLE}\n\n{_REST_WITH_TOPICS}"
 
 
-def build_system_prompt(school: str | SchoolContext) -> str:
+# The tools whose results the voice-notes section is about.
+VOICE_NOTE_TOOLS = frozenset({"notas_de_voz_docentes", "buscar_en_notas_de_voz"})
+
+# How the question reads, as the router saw it: each points to the rule that owns that shape.
+MODES = ("precise", "broad", "specific_detail", "draft", "clarify")
+_MODE_LINES = {
+    "precise": "It reads as a precise question: answer it as Answer says for one.",
+    "broad": "It reads as a broad question: answer it as Answer says for one.",
+    "specific_detail": (
+        "It reads as a very specific question (a breakdown, a list or a detail): answer it as "
+        "Answer says for one."
+    ),
+    "draft": (
+        "It asks for a draft: write it as Analysis, suggestions and drafts says, after looking "
+        "up only the data it needs."
+    ),
+}
+_SUGGESTIONS_LINE = (
+    "It asks for suggestions or a plan: give them as Analysis, suggestions and drafts says."
+)
+
+
+def _mode_section(mode: str | None, asks_suggestions: bool | None) -> str | None:
+    lines = [_MODE_LINES[mode]] if mode in _MODE_LINES else []
+    if asks_suggestions:
+        lines.append(_SUGGESTIONS_LINE)
+    if not lines:
+        return None
+    return "This question\n" + "\n".join(f"- {line}" for line in lines)
+
+
+def build_system_prompt(
+    school: str | SchoolContext,
+    *,
+    tools: Iterable[str] | None = None,
+    mode: str | None = None,
+    asks_suggestions: bool | None = None,
+) -> str:
+    """The system prompt for the school (its name, or its SchoolContext with the calendar
+    anchor). With `tools`, the prompt scoped to those tools, plus the line of `mode` and
+    `asks_suggestions`; without them, the full prompt, the same text every time."""
+    scoped = None if tools is None else tuple(sorted(set(tools)))
+    return _build(school, scoped, mode, asks_suggestions)
+
+
+# Bounded: a SchoolContext changes every day, and each question may mount other tools.
+@functools.lru_cache(maxsize=256)
+def _build(
+    school: str | SchoolContext,
+    tools: tuple[str, ...] | None,
+    mode: str | None,
+    asks_suggestions: bool | None,
+) -> str:
+    if tools is None and mode is None and not asks_suggestions:
+        if isinstance(school, str):
+            return SYSTEM_PROMPT.format(school=school)
+        head = ROLE.format(school=school.school)
+        cal = CALENDAR.format(anchor=calendar_anchor(school))
+        return f"{head}\n\n{cal}\n\n{_REST_WITH_TOPICS}"
     if isinstance(school, str):
-        return SYSTEM_PROMPT.format(school=school)
-    head = ROLE.format(school=school.school)
-    cal = CALENDAR.format(anchor=calendar_anchor(school))
-    return f"{head}\n\n{cal}\n\n{_REST_WITH_TOPICS}"
+        parts = [ROLE.format(school=school)]
+    else:
+        parts = [
+            ROLE.format(school=school.school),
+            CALENDAR.format(anchor=calendar_anchor(school)),
+        ]
+    for section in SECTIONS[1:]:
+        if section is VOICE_NOTES and tools is not None and not VOICE_NOTE_TOOLS & set(tools):
+            continue
+        if section is TOOLS:
+            section = TOOLS.replace("{topics}", _topics(tools))
+        parts.append(section)
+    extra = _mode_section(mode, asks_suggestions)
+    if extra is not None:
+        parts.append(extra)
+    return "\n\n".join(parts)

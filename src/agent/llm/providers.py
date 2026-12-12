@@ -66,16 +66,21 @@ def configured(ref: ModelRef, ep: Endpoints) -> bool:
 
 
 def client_for(
-    ref: ModelRef, ep: Endpoints, timeout: float, client_cls: type[AsyncOpenAI] = AsyncOpenAI
+    ref: ModelRef,
+    ep: Endpoints,
+    timeout: float,
+    client_cls: type[AsyncOpenAI] = AsyncOpenAI,
+    max_retries: int = 1,
 ) -> AsyncOpenAI:
     """A client for the model's provider. One quick SDK retry absorbs a momentary 429/5xx;
     anything longer is the job queue's backoff. client_cls lets the chat pass Langfuse's
-    drop-in subclass, which records every call as a generation."""
+    drop-in subclass, which records every call as a generation. The chat's router takes no
+    retry (max_retries=0): it fails open instead."""
     if ref.provider == LOCAL:
         url, key = ep.local_url, ep.local_api_key or _LOCAL_PLACEHOLDER_KEY
     else:
         url, key = ep.openrouter_url, ep.openrouter_api_key
-    return client_cls(base_url=url, api_key=key, timeout=timeout, max_retries=1)
+    return client_cls(base_url=url, api_key=key, timeout=timeout, max_retries=max_retries)
 
 
 REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high")

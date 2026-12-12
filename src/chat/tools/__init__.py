@@ -51,6 +51,7 @@ __all__ = [
     "ToolOutcome",
     "block_requested",
     "run_tool",
+    "scoped_tools",
 ]
 
 REGISTRY: dict[str, Tool] = {
@@ -88,6 +89,14 @@ TOOLS: list[dict[str, Any]] = [t.spec() for t in REGISTRY.values()]
 TOOL_STATUS: dict[str, str] = {name: t.status for name, t in REGISTRY.items()}
 # What the chat can look up, one line per data tool, for the system prompt.
 TOPICS: dict[str, str] = {name: t.topic for name, t in REGISTRY.items() if t.topic}
+
+
+def scoped_tools(names: list[str] | None) -> list[dict[str, Any]]:
+    """The declarations of the tools named, in the registry's order; None is every tool."""
+    if names is None:
+        return TOOLS
+    wanted = set(names)
+    return [spec for spec in TOOLS if spec["function"]["name"] in wanted]
 
 
 def block_requested(tool_input: Any) -> bool:

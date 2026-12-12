@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from chat import repo
-from chat.graph import thread_key
+from chat.graph import question_config, question_input, thread_key
 from chat.prompt import SchoolContext, build_system_prompt
 from chat.protocol import event, to_sse
 from chat.service import ChatService, daily_limit
@@ -290,29 +290,22 @@ async def _answer(
 
         await events.put(to_sse(event("estado", texto="Pensando…")))
         key = thread_key(ctx.actor_id, thread_id)
-        system = build_system_prompt(school)
         trace_id: str | None = None
+        # The trace records the base prompt; the graph builds the one each model call gets.
         with chat.tracer.question(
-            thread_key=key, user_id=str(ctx.actor_id), question=question, system=system
+            thread_key=key,
+            user_id=str(ctx.actor_id),
+            question=question,
+            system=build_system_prompt(school),
         ) as trace:
             trace_id = trace.trace_id
-            config = {
-                "configurable": {
-                    "thread_id": key,
-                    "system": system,
-                    "db": db,
-                    "ctx": ctx,
-                    "trace": trace,
-                    "deps": chat.tool_deps(),
-                }
-            }
-            graph_input = {
-                "messages": [{"role": "user", "content": question}],
-                "model_calls": 0,
-                "stop_reason": None,
-            }
+            config = question_config(
+                key=key, school=school, db=db, ctx=ctx, trace=trace, deps=chat.tool_deps()
+            )
             try:
-                async for chunk in chat.graph.astream(graph_input, config, stream_mode="custom"):
+                async for chunk in chat.graph.astream(
+                    question_input(question), config, stream_mode="custom"
+                ):
                     kind = chunk["kind"]
                     if kind == "text":
                         text.append(chunk["delta"])
@@ -341,6 +334,8 @@ async def _answer(
                         await events.put(
                             to_sse(event("error", codigo=chunk["codigo"], mensaje=chunk["mensaje"]))
                         )
+                    # Any other kind (the router's "route", the verifier's "verification")
+                    # is for the trace and the evaluation: protocol v1 does not carry it.
             except Exception:
                 log.exception("answering thread %s failed", thread_id)
                 flush_text()
