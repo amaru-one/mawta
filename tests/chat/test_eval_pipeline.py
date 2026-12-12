@@ -88,6 +88,7 @@ async def test_the_bank_runs_through_the_graph_and_the_checks_judge_each_answer(
     assert "Concisión por categoría" in text
     first = runs[0].as_dict()
     assert first["palabras"] == 12 and first["consultas"] == 1
+    assert first["verifier"] is None and "Verificador:" not in text
     assert runner.pass_rate(runs) == 50.0
     assert '"pass_rate": 50.0' in runner.to_json(runs, "local:fake", "test")
     # Each repetition is its own LangGraph thread: the second run saw no history.
@@ -226,6 +227,76 @@ async def test_without_the_router_there_are_no_router_figures(databases: Databas
     )
     assert runs[0].as_dict()["router"] is None
     assert "Router:" not in runner.summary(runs)
+
+
+async def test_with_the_verifier_each_run_records_its_verdict_and_the_summary_its_figures(
+    databases: Databases, tmp_path: Any
+):
+    fake = FakeLLM()
+    fixed = "Tu colegio tiene tres secciones: 2do A, 3ro A y 5to B."
+    fake.script(
+        # Repetition 1: a clean answer passes.
+        tool_turn(),
+        text_turn(fixed),
+        tool_turn(name="fuera_de_alcance"),
+        # Repetition 2: an invented number, repaired.
+        tool_turn(),
+        text_turn("Tu colegio tiene 4817 alumnos en tres secciones: 2do A, 3ro A y 5to B."),
+        text_turn(fixed),
+        tool_turn(name="fuera_de_alcance"),
+        # Repetition 3: a number and a table, and a repair that still invents one.
+        tool_turn(),
+        text_turn("Son 4817 alumnos.\n\n| Sección |\n|---|\n| 5to B |"),
+        text_turn("Son 5123 alumnos en 5to B."),
+        tool_turn(name="fuera_de_alcance"),
+    )
+
+    runs = await runner.run_bank(
+        make_settings(databases, tmp_path),
+        [SECTIONS, OUT],
+        repeat=3,
+        run_name="test",
+        langfuse=False,
+        llm=fake,
+        verify=True,
+        log_line=lambda _line: None,
+    )
+
+    clean, out, repaired, _, unresolved, _ = (r.as_dict() for r in runs)
+    assert clean["verifier"] == {
+        "outcome": "passed",
+        "attempts": 0,
+        "violations": [],
+        "final_violations": [],
+        "reason": None,
+    }
+    assert out["verifier"] is None, "the out-of-scope answer never reaches the verifier"
+    assert repaired["verifier"] == {
+        "outcome": "repaired",
+        "attempts": 1,
+        "violations": [{"rule": "numeros", "items": ["4817"]}],
+        "final_violations": [],
+        "reason": None,
+    }
+    assert repaired["passed"] and repaired["answer"] == fixed
+    assert repaired["llamadas_modelo"] == 3, "the repair is one more call"
+    assert unresolved["verifier"]["outcome"] == "unresolved"
+    assert unresolved["verifier"]["reason"] == "sigue_fallando"
+    assert [v["rule"] for v in unresolved["verifier"]["violations"]] == ["numeros", "tabla"]
+    assert unresolved["verifier"]["final_violations"] == [{"rule": "numeros", "items": ["5123"]}]
+    assert "numeros_del_resultado" in unresolved["failures"]
+
+    text = runner.summary(runs)
+    assert "Verificador:" in text
+    assert re.search(r"respuestas verificadas\s+3\n", text)
+    assert re.search(r"pasan sin reparar\s+1/3 \(33\.3 %\)", text)
+    assert re.search(r"reparadas \(una llamada más\)\s+2/3 \(66\.7 %\)", text)
+    assert re.search(r"resueltas\s+1/2", text)
+    assert re.search(
+        r"no resueltas \(se emiten igual\)\s+1/3 \(33\.3 %\)\s+\(sigue_fallando×1\)", text
+    )
+    assert re.search(r"sin presupuesto para reparar\s+0", text)
+    assert re.search(r"violaciones \(primer borrador\)\s+numeros×2, tabla×1", text)
 
 
 def test_percentiles_are_nearest_rank():

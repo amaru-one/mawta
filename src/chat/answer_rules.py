@@ -182,6 +182,17 @@ def judgements(text: str) -> list[str]:
     return found
 
 
+def numbered_people_line(text: str) -> str | None:
+    """The first line of the text that lists a person in a numbered list ("1. Brenda Quispe"),
+    stripped, or None when there is none."""
+    m = _NUMBERED_PEOPLE.search(text)
+    if m is None:
+        return None
+    start = text.rfind("\n", 0, m.end()) + 1
+    end = text.find("\n", m.end())
+    return text[start : end if end != -1 else len(text)].strip()
+
+
 def numbered_people(text: str) -> bool:
     """Whether the text lists people in a numbered list ("1. Brenda Quispe")."""
-    return _NUMBERED_PEOPLE.search(text) is not None
+    return numbered_people_line(text) is not None

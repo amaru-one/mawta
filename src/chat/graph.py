@@ -1,9 +1,10 @@
-"""The chat's LangGraph graph: an agent with tools, agent <-> tools, until it answers, and an
-optional router in front of it.
+"""The chat's LangGraph graph: an agent with tools, agent <-> tools, until it answers, with an
+optional router in front of it and an optional verifier after it.
 
     START -> [router] -> agent | END (out of scope)
-    agent -> tools | END
+    agent -> tools | [verifier] | END
     tools -> agent | END (fuera_de_alcance)
+    [verifier] -> agent (one repair) | END
 
 In one answer the agent may chain several tool rounds (read silently, then look closer, then show
 a block), up to CHAT_MAX_MODEL_CALLS model calls; the system prompt is in chat/prompt.py. Later
@@ -16,6 +17,20 @@ times out or answers outside its schema mounts every tool and the full prompt, t
 without a router. A lone out_of_scope on a message with no school word, after an answer that
 asked nothing, is answered by the router node itself, with the same events as the tools node's
 fuera_de_alcance. Without a router the graph is START -> agent, as before.
+
+The verifier (chat/verifier.py, CHAT_VERIFIER_ENABLED) checks the final draft against the hard
+rules of the text (no number the thread's tool results, the director's messages or the calendar
+anchor do not hold, no Markdown table, no numbered list of people, no judgement of people, only
+the official level names) before the director reads any of it. The agent holds a clean final turn
+as state pending_answer instead of emitting it; the verifier emits it and appends it to the
+history when it passes. When it breaks a rule and the question has a model call left, the agent
+makes one repair call, with no tools, on the draft and an instruction that names what broke
+(state repair_note), and its answer is verified again. The second verdict is final: a draft that
+still breaks a rule, or a repair that fails, is emitted anyway, and the verdict says why. A cut or
+refused turn, an empty one, LIMIT_REACHED and the out-of-scope answers never reach the verifier.
+pending_answer and repair_note are UntrackedValue channels: no checkpoint ever holds a draft or
+its instruction, so neither the history nor a later question sees a rejected draft. Without the
+verifier, the agent emits a final turn as it ends, as before.
 
 The conversation history lives in the graph state, persisted by the
 checkpointer in schema langgraph of the school's database, one thread per chat, in the
@@ -42,6 +57,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal, TypedDict
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.channels import UntrackedValue
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
@@ -71,6 +87,7 @@ from chat.tools import (
 from chat.tools.resolve import drop_unsaid_stage
 from chat.tools.scope import NO_TOOL_TOOL, OUT_OF_SCOPE, OUT_OF_SCOPE_TOOL
 from chat.tracing import QuestionTrace, no_question
+from chat.verifier import answer_sources, correction, verify_answer
 
 log = logging.getLogger(__name__)
 
@@ -80,6 +97,16 @@ MAX_PARALLEL_TOOLS = 4
 CUT_OFF = "La respuesta quedó incompleta. Intenta preguntarlo de forma más breve o por partes."
 
 WRITING = "Redactando la respuesta…"
+
+REVIEWING = "Revisando la respuesta…"
+
+# What starts the repair instruction the model reads after its draft. It goes as a user message
+# (Qwen's chat templates reject a system message after the first one), so it says it is not the
+# director's.
+REVIEW_PREFIX = "Automatic review (not from the director): "
+
+# Turns that end this way are never held for the verifier: their text goes out before their error.
+NOT_VERIFIED = ("length", "content_filter")
 
 # Same words as respuesta_fallida (chat/routes.py): to the director both are a failed answer.
 EMPTY_ANSWER = "No pudimos responder ahora. Inténtalo de nuevo en unos segundos."
@@ -97,6 +124,18 @@ WIDENED_NOTE = (
 )
 
 
+@dataclasses.dataclass(frozen=True)
+class PendingAnswer:
+    """A final answer the verifier has not passed yet: the assistant message as the model returned
+    it, the text the director would read, and the turn's stop reason. repair_failure says why a
+    repair left this draft as it was (repair_error, repair_length, repair_vacia, …)."""
+
+    message: dict[str, Any]
+    text: str
+    stop_reason: str | None
+    repair_failure: str | None = None
+
+
 class ChatState(TypedDict):
     # The whole thread.
     messages: Annotated[list[dict[str, Any]], operator.add]
@@ -108,6 +147,13 @@ class ChatState(TypedDict):
     # read with state.get.
     route: dict[str, Any] | None
     tool_names: list[str] | None
+    # The verifier's repairs of this question: 0, or 1 once it asked for one.
+    repair_attempts: int
+    # In memory only: an UntrackedValue is never written to a checkpoint, nor are its writes. The
+    # final draft the verifier has not passed yet, and the instruction of the repair the agent
+    # makes next. Read with state.get: a run that never wrote them has neither.
+    pending_answer: Annotated[PendingAnswer | None, UntrackedValue]
+    repair_note: Annotated[str | None, UntrackedValue]
 
 
 def question_input(question: str) -> dict[str, Any]:
@@ -119,6 +165,9 @@ def question_input(question: str) -> dict[str, Any]:
         "stop_reason": None,
         "route": None,
         "tool_names": None,
+        "repair_attempts": 0,
+        "pending_answer": None,
+        "repair_note": None,
     }
 
 
@@ -198,9 +247,25 @@ def build_graph(
     *,
     router: Router | None = None,
     router_timeout: float = 30.0,
+    verify: bool = False,
 ):
     """The compiled graph. With a router, each question goes through it first; router_timeout
-    bounds its whole call (CHAT_ROUTER_TIMEOUT)."""
+    bounds its whole call (CHAT_ROUTER_TIMEOUT). With verify (CHAT_VERIFIER_ENABLED), the final
+    draft goes through the verifier node before the director reads it."""
+
+    def system_prompt(state: ChatState, configurable: dict[str, Any]) -> str:
+        """The tools the router mounted and the prompt scoped to them; the full prompt without a
+        router, when it failed, or when the policy chose the full set."""
+        tool_names = state.get("tool_names")
+        route = state.get("route") or {}
+        if tool_names is None:
+            return build_system_prompt(configurable["school"])
+        return build_system_prompt(
+            configurable["school"],
+            tools=tool_names,
+            mode=route.get("response_mode"),
+            asks_suggestions=route.get("asks_suggestions"),
+        )
 
     async def route_question(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
         assert router is not None
@@ -283,6 +348,8 @@ def build_graph(
         }
 
     async def agent(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
+        if state.get("repair_note"):
+            return await repair(state, config)
         writer = get_stream_writer()
         if state["model_calls"] >= max_model_calls:
             writer({"kind": "text", "delta": LIMIT_REACHED})
@@ -303,24 +370,18 @@ def build_graph(
             writer({"kind": "status", "texto": WRITING})
         # Sanitize first, so the compaction counts only real turns.
         history = compact_messages(sanitize_messages(state["messages"]))
-        # The tools the router mounted and the prompt scoped to them; every tool and the full
-        # prompt without a router, when it failed, or when the policy chose the full set.
-        tool_names = state.get("tool_names")
-        route = state.get("route") or {}
-        if tool_names is None:
-            system = build_system_prompt(configurable["school"])
-        else:
-            system = build_system_prompt(
-                configurable["school"],
-                tools=tool_names,
-                mode=route.get("response_mode"),
-                asks_suggestions=route.get("asks_suggestions"),
-            )
-        turn = await llm.respond(system, history, scoped_tools(tool_names), guard.feed)
+        system = system_prompt(state, configurable)
+        turn = await llm.respond(system, history, scoped_tools(state.get("tool_names")), guard.feed)
+        turn = guard.finish(turn)
+        # With the verifier, a final answer is released into `released` instead of the stream:
+        # the verifier emits it once it passes. A cut or refused turn is never held, so its text
+        # still goes out before its error.
+        released: list[str] = []
+        defer = verify and turn.stop_reason not in NOT_VERIFIED
         turn = hold_turn_text(
-            guard.finish(turn),
+            turn,
             "".join(held),
-            lambda text: writer({"kind": "text", "delta": text}),
+            released.append if defer else lambda text: writer({"kind": "text", "delta": text}),
         )
         _trace(configurable).model_turn(turn)
         writer(
@@ -336,6 +397,13 @@ def build_graph(
             # «Reintentar», the bank marks it parcial, and the history keeps no empty message.
             writer({"kind": "error", "codigo": "respuesta_vacia", "mensaje": EMPTY_ANSWER})
             return {"model_calls": state["model_calls"] + 1, "stop_reason": "vacia"}
+        if defer and not has_tool_calls(turn.message):
+            # The final draft waits for the verifier; the history gets it only from there.
+            return {
+                "pending_answer": PendingAnswer(turn.message, "".join(released), turn.stop_reason),
+                "model_calls": state["model_calls"] + 1,
+                "stop_reason": turn.stop_reason,
+            }
         if turn.stop_reason == "content_filter":
             writer(
                 {
@@ -350,6 +418,100 @@ def build_graph(
             "messages": [turn.message],
             "model_calls": state["model_calls"] + 1,
             "stop_reason": turn.stop_reason,
+        }
+
+    async def repair(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
+        """The verifier's one repair: the model reads its draft and the instruction that names
+        what broke, with no tools, and writes the whole answer again. A clean turn becomes the
+        new draft; anything else (an error, a cut or refused turn, an empty one, a tool call)
+        keeps the original draft, with why."""
+        writer = get_stream_writer()
+        configurable = config.get("configurable", {})
+        pending = state.get("pending_answer")
+        assert pending is not None
+        note = state.get("repair_note") or ""
+        writer({"kind": "status", "texto": REVIEWING})
+        if state["model_calls"] >= max_model_calls:
+            return {
+                "repair_note": None,
+                "pending_answer": dataclasses.replace(pending, repair_failure="sin_presupuesto"),
+            }
+        history = compact_messages(sanitize_messages(state["messages"]))
+        messages = [*history, pending.message, {"role": "user", "content": REVIEW_PREFIX + note}]
+        collect: list[str] = []
+        try:
+            turn = await llm.respond(
+                system_prompt(state, configurable), messages, [], collect.append
+            )
+        except Exception:
+            log.warning("the repair of a draft failed: the draft goes out as it was", exc_info=True)
+            return {
+                "repair_note": None,
+                "pending_answer": dataclasses.replace(pending, repair_failure="repair_error"),
+                "model_calls": state["model_calls"] + 1,
+            }
+        _trace(configurable).model_turn(turn)
+        writer(
+            {
+                "kind": "usage",
+                "model": turn.model,
+                "input_tokens": turn.input_tokens,
+                "output_tokens": turn.output_tokens,
+            }
+        )
+        if has_tool_calls(turn.message):
+            failure: str | None = "repair_tool_calls"
+        elif is_empty_answer(turn.message):
+            failure = "repair_vacia"
+        elif turn.stop_reason in NOT_VERIFIED:
+            failure = f"repair_{turn.stop_reason}"
+        else:
+            failure = None
+        if failure is not None:
+            log.warning("the repair of a draft ended %s: the draft goes out as it was", failure)
+            fixed = dataclasses.replace(pending, repair_failure=failure)
+        else:
+            fixed = PendingAnswer(turn.message, "".join(collect), turn.stop_reason)
+        return {
+            "pending_answer": fixed,
+            "repair_note": None,
+            "model_calls": state["model_calls"] + 1,
+        }
+
+    async def verifier(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
+        """The final draft against the hard rules of the text. It passes: emitted and appended.
+        It breaks a rule, before any repair and with a model call left: one repair. Otherwise it
+        is emitted and appended anyway, and the verdict says why it was not resolved."""
+        writer = get_stream_writer()
+        configurable = config.get("configurable", {})
+        pending = state.get("pending_answer")
+        assert pending is not None
+        attempt = state.get("repair_attempts") or 0
+        results, sources = answer_sources(state["messages"], configurable.get("school"))
+        violations = verify_answer(pending.text, results=results, sources=sources)
+        reason: str | None = None
+        if not violations:
+            outcome = "repaired" if attempt else "passed"
+        elif attempt == 0 and state["model_calls"] < max_model_calls:
+            outcome = "repairing"
+        else:
+            outcome = "unresolved"
+            reason = pending.repair_failure or ("sigue_fallando" if attempt else "sin_presupuesto")
+        check: dict[str, Any] = {
+            "attempt": attempt,
+            "outcome": outcome,
+            "violations": [v.as_dict() for v in violations],
+            "reason": reason,
+        }
+        _trace(configurable).verification({**check, "draft": pending.text})
+        writer({"kind": "verification", **check})
+        if outcome == "repairing":
+            return {"repair_attempts": 1, "repair_note": correction(violations)}
+        writer({"kind": "text", "delta": pending.text})
+        return {
+            "messages": [pending.message],
+            "pending_answer": None,
+            "stop_reason": pending.stop_reason,
         }
 
     async def tools(state: ChatState, config: RunnableConfig) -> dict[str, Any]:
@@ -500,10 +662,15 @@ def build_graph(
     # A tool call is always answered with its tool message, even after a
     # truncated or refused turn: a history with an unanswered tool call is
     # rejected by the API on the next question.
-    def after_agent(state: ChatState) -> Literal["tools", "__end__"]:
+    def after_agent(state: ChatState) -> Literal["tools", "verifier", "__end__"]:
+        if state.get("pending_answer") is not None:
+            return "verifier"
         if state["stop_reason"] != "limit" and has_tool_calls(state["messages"][-1]):
             return "tools"
         return "__end__"  # END; a Literal, so LangGraph can draw the edge
+
+    def after_verifier(state: ChatState) -> Literal["agent", "__end__"]:
+        return "agent" if state.get("repair_note") else "__end__"
 
     def after_tools(state: ChatState) -> Literal["agent", "__end__"]:
         return "__end__" if state["stop_reason"] == "fuera_de_alcance" else "agent"
@@ -522,6 +689,11 @@ def build_graph(
         graph.add_node("router", route_question)  # pyright: ignore[reportUnknownMemberType]
         graph.add_edge(START, "router")
         graph.add_conditional_edges("router", after_router, ["agent", END])
-    graph.add_conditional_edges("agent", after_agent, ["tools", END])
+    if verify:
+        graph.add_node("verifier", verifier)  # pyright: ignore[reportUnknownMemberType]
+        graph.add_conditional_edges("agent", after_agent, ["tools", "verifier", END])
+        graph.add_conditional_edges("verifier", after_verifier, ["agent", END])
+    else:
+        graph.add_conditional_edges("agent", after_agent, ["tools", END])
     graph.add_conditional_edges("tools", after_tools, ["agent", END])
     return graph.compile(checkpointer=checkpointer)  # pyright: ignore[reportUnknownMemberType]

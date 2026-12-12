@@ -135,6 +135,11 @@ class Settings(BaseSettings):
     chat_router_model: str = ""
     chat_router_reasoning_effort: str = "none"
     chat_router_timeout: Duration = 30.0
+    # The chat's post-verifier (chat/verifier.py): the final draft is checked against the hard
+    # rules of the text (numbers from the data, no Markdown table, no numbered list or judgement
+    # of people, the official level names) and repaired once by the model when it breaks one.
+    # Off by default.
+    chat_verifier_enabled: bool = False
     # Questions answered at the same time; one more answers chat_busy. The chat shares this
     # process with the whole app, so it must not take all its memory.
     chat_max_concurrent: int = 3

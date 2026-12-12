@@ -38,6 +38,9 @@ class _FakeQuestion:
     def model_turn(self, turn: Any) -> None:
         return None
 
+    def verification(self, check: dict[str, Any]) -> None:
+        return None
+
     def finish(
         self, *, answer: str, blocks: list[dict[str, Any]], latency_ms: int, stop_reason: str
     ) -> None:

@@ -7,7 +7,8 @@ works, asking answers chat_unavailable.
 
 With CHAT_ROUTER_ENABLED, each question goes through the router first (chat/router.py), on
 CHAT_ROUTER_MODEL or the chat's own model. A router whose provider is not configured is left out
-with a warning: the chat answers without it.
+with a warning: the chat answers without it. With CHAT_VERIFIER_ENABLED, each final answer goes
+through the verifier (chat/verifier.py) before the director reads it.
 """
 
 import asyncio
@@ -163,6 +164,7 @@ class ChatService:
             saver,
             router=self.router if cfg.chat_router_enabled else None,
             router_timeout=cfg.chat_router_timeout,
+            verify=cfg.chat_verifier_enabled,
         )
 
     def tool_deps(self) -> ToolDeps:

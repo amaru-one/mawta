@@ -60,6 +60,9 @@ class Answer:
     model_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    # The verifier's verdicts on the final draft (the graph's "verification" chunks), in order;
+    # empty without the verifier.
+    verification: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

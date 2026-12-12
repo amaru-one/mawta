@@ -7,7 +7,8 @@ The chat talks to a small Tracer interface, so the rest of the code never import
   themselves are recorded by Langfuse's wrapper of the openai client (see service.py), nested
   under the question's span because that span is the current OpenTelemetry context while the
   graph runs. The router's call (CHAT_ROUTER_ENABLED) nests the same way under its own span,
-  chat.router, a child of the question's.
+  chat.router, a child of the question's. Each verdict of the verifier (CHAT_VERIFIER_ENABLED) is
+  a guardrail observation, chat.verifier, and an unresolved one also a score on the trace.
 
 Tests use a recording tracer of their own against this same interface.
 """
@@ -20,6 +21,9 @@ from typing import Any, Protocol
 from chat.llm import ModelTurn
 
 log = logging.getLogger("mawta.chat")
+
+# The characters of a draft a chat.verifier observation keeps.
+DRAFT_MAX = 2000
 
 
 class QuestionTrace(Protocol):
@@ -37,6 +41,11 @@ class QuestionTrace(Protocol):
         ...
 
     def model_turn(self, turn: ModelTurn) -> None: ...
+
+    def verification(self, check: dict[str, Any]) -> None:
+        """One verdict of the verifier on the final draft (chat/verifier.py): attempt, outcome
+        (passed, repairing, repaired or unresolved), violations, reason and the draft."""
+        ...
 
     def finish(
         self, *, answer: str, blocks: list[dict[str, Any]], latency_ms: int, stop_reason: str
@@ -92,6 +101,9 @@ class _NoQuestion:
         return nullcontext(_NoRouterSpan())
 
     def model_turn(self, turn: ModelTurn) -> None:
+        return None
+
+    def verification(self, check: dict[str, Any]) -> None:
         return None
 
     def finish(
@@ -168,6 +180,31 @@ class _LangfuseQuestion:
             as_type="span", name="chat.router", input={"question": question, "recent": recent}
         ) as span:
             yield _LangfuseRouterSpan(span)
+
+    def verification(self, check: dict[str, Any]) -> None:
+        # A verdict takes no time of its own: the observation opens and closes around it.
+        unresolved = check.get("outcome") == "unresolved"
+        reason = str(check.get("reason") or "")
+        with self.client.start_as_current_observation(
+            as_type="guardrail",
+            name="chat.verifier",
+            input={"draft": str(check.get("draft") or "")[:DRAFT_MAX]},
+            output={k: check.get(k) for k in ("attempt", "outcome", "violations", "reason")},
+            level="WARNING" if unresolved else None,
+            status_message=f"unresolved: {reason}" if unresolved else None,
+        ):
+            pass
+        if unresolved and self.trace_id is not None:
+            try:
+                self.client.create_score(
+                    trace_id=self.trace_id,
+                    name="verifier_unresolved",
+                    value=1.0,
+                    data_type="BOOLEAN",
+                    comment=reason,
+                )
+            except Exception:
+                log.warning("sending score verifier_unresolved to Langfuse failed", exc_info=True)
 
     def model_turn(self, turn: ModelTurn) -> None:
         # The call itself (prompt, completion, usage) is the generation Langfuse's openai

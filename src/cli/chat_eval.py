@@ -4,6 +4,7 @@
     uv run chat-eval --model local:qwen3.8-27b-6bit --reasoning-effort none --repeat 1
     uv run chat-eval --model local:x --case base-jalados --case adv-asistencia --no-langfuse
     uv run chat-eval --model local:x --router --router-model local:y --repeat 1
+    uv run chat-eval --model local:x --no-router --verifier --repeat 1
 
 It creates a throwaway database (Alembic, then `ejemplo-san-felipe.json` and `seed_demo.sql` from
 the mawta-demo checkout), runs every case through the chat graph `--repeat` times, prints the
@@ -14,8 +15,9 @@ Settings come from the environment and `.env` as for the app (OPENROUTER_API_KEY
 LANGFUSE_*, CHAT_MODEL_TIMEOUT); the database ones are replaced by the throwaway database.
 `--model-timeout` overrides CHAT_MODEL_TIMEOUT for a slow local model. `--router`/`--no-router`
 turn the chat's router on or off whatever CHAT_ROUTER_ENABLED says, `--router-model` and
-`--router-reasoning-effort` replace CHAT_ROUTER_MODEL and CHAT_ROUTER_REASONING_EFFORT; the run's
-name says whether the router ran.
+`--router-reasoning-effort` replace CHAT_ROUTER_MODEL and CHAT_ROUTER_REASONING_EFFORT.
+`--verifier`/`--no-verifier` turn the post-verifier on or off whatever CHAT_VERIFIER_ENABLED says.
+The run's name says whether the router and the verifier ran.
 """
 
 import argparse
@@ -58,6 +60,13 @@ def _parser() -> argparse.ArgumentParser:
         "--router-reasoning-effort",
         default=None,
         help="como CHAT_ROUTER_REASONING_EFFORT (por defecto none)",
+    )
+    p.add_argument(
+        "--verifier",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="enciende o apaga el verificador de la respuesta final; sin la opción, lo que diga "
+        "CHAT_VERIFIER_ENABLED",
     )
     p.add_argument(
         "--demo",
@@ -105,6 +114,8 @@ def eval_settings(args: argparse.Namespace, db: runner.EvalDatabase) -> Settings
         overrides["chat_router_model"] = args.router_model
     if args.router_reasoning_effort is not None:
         overrides["chat_router_reasoning_effort"] = args.router_reasoning_effort
+    if args.verifier is not None:
+        overrides["chat_verifier_enabled"] = args.verifier
     return Settings(  # pyright: ignore[reportCallIssue]
         database_url=db.app_url,
         admin_database_url=db.admin_url,
@@ -117,13 +128,15 @@ def eval_settings(args: argparse.Namespace, db: runner.EvalDatabase) -> Settings
 
 
 def run_suffix(settings: Settings) -> str:
-    """What the run's name adds to say which pieces ran: the router, and its model when it is
-    not the chat's."""
+    """What the run's name adds to say which pieces ran: the router (and its model when it is
+    not the chat's) and the verifier."""
     if not settings.chat_router_enabled:
-        return " · sin router"
-    if settings.chat_router_model and settings.chat_router_model != settings.chat_model:
-        return f" · router {settings.chat_router_model}"
-    return " · router"
+        router = " · sin router"
+    elif settings.chat_router_model and settings.chat_router_model != settings.chat_model:
+        router = f" · router {settings.chat_router_model}"
+    else:
+        router = " · router"
+    return router + (" · verificador" if settings.chat_verifier_enabled else " · sin verificador")
 
 
 def run(argv: list[str] | None = None) -> int:

@@ -8,7 +8,9 @@ times, because the model is not deterministic. With Langfuse configured, the ban
 tracer) and every check is a score on it.
 
 With the router on (CHAT_ROUTER_ENABLED, or --router), each run also records the route it took
-and whether it mounted the tools the case expects; the summary adds the router's figures.
+and whether it mounted the tools the case expects; the summary adds the router's figures. With
+the verifier on (CHAT_VERIFIER_ENABLED, or --verifier), each run records its verdicts (passed,
+repaired or unresolved, and the rules the draft broke); the summary adds the verifier's figures.
 """
 
 import json
@@ -177,6 +179,24 @@ class CaseRun:
             "suggestions_expected": self.case.asks_suggestions,
         }
 
+    @property
+    def verifier(self) -> dict[str, Any] | None:
+        """The verifier's verdict on the run: its final outcome (passed, repaired or
+        unresolved), the repairs it asked for (0 or 1), the rules the first draft broke and
+        those the emitted answer still breaks, and why it was unresolved. None without the
+        verifier, or when no draft reached it (an error, a cut answer, out of scope)."""
+        checks = self.answer.verification
+        if not checks:
+            return None
+        first, final = checks[0], checks[-1]
+        return {
+            "outcome": final["outcome"],
+            "attempts": max(int(c["attempt"]) for c in checks),
+            "violations": first["violations"],
+            "final_violations": final["violations"],
+            "reason": final.get("reason"),
+        }
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "case": self.case.id,
@@ -199,6 +219,7 @@ class CaseRun:
             ],
             "error": self.answer.error,
             "router": self.router,
+            "verifier": self.verifier,
             "llamadas_modelo": self.answer.model_calls,
             "tokens_entrada": self.answer.input_tokens,
             "tokens_salida": self.answer.output_tokens,
@@ -234,6 +255,7 @@ async def ask(
     blocks: list[dict[str, Any]] = []
     error: str | None = None
     route: dict[str, Any] | None = None
+    verification: list[dict[str, Any]] = []
     model_calls = input_tokens = output_tokens = 0
     started = time.monotonic()
     with service.tracer.question(
@@ -269,6 +291,8 @@ async def ask(
                     model_calls += 1
                     input_tokens += chunk["input_tokens"]
                     output_tokens += chunk["output_tokens"]
+                elif kind == "verification":
+                    verification.append({k: v for k, v in chunk.items() if k != "kind"})
                 elif kind == "route":
                     if route is None:
                         route = {k: v for k, v in chunk.items() if k != "kind"}
@@ -295,6 +319,7 @@ async def ask(
             model_calls=model_calls,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            verification=verification,
         )
         trace.finish(
             answer=answer.text,
@@ -374,11 +399,15 @@ async def run_bank(
     langfuse: bool = True,
     llm: LLM | None = None,
     router: Router | None = None,
+    verify: bool | None = None,
     log_line: Log = print,
 ) -> list[CaseRun]:
     """Every case `repeat` times through the chat graph on settings.database_url. `llm` replaces
     the model and `router` the router (tests; the router runs only with CHAT_ROUTER_ENABLED).
-    Returns one CaseRun per case and repetition."""
+    `verify` turns the verifier on or off whatever CHAT_VERIFIER_ENABLED says. Returns one CaseRun
+    per case and repetition."""
+    if verify is not None:
+        settings = settings.model_copy(update={"chat_verifier_enabled": verify})
     db = Database(settings.database_url)
     service = ChatService(settings, llm=llm, router=router)
     runs: list[CaseRun] = []
@@ -409,6 +438,8 @@ async def run_bank(
         if settings.chat_router_enabled:
             router_ref = settings.chat_router_model_ref()
             metadata["router"] = str(router_ref) if router_ref is not None else ""
+        if settings.chat_verifier_enabled:
+            metadata["verifier"] = "on"
         batch = secrets.token_hex(3)
         for rep in range(1, repeat + 1):
             rep_name = f"{run_name} · corrida {rep}/{repeat}" if repeat > 1 else run_name
@@ -504,9 +535,36 @@ def router_summary(runs: Sequence[CaseRun]) -> list[str]:
     return lines
 
 
+def verifier_summary(runs: Sequence[CaseRun]) -> list[str]:
+    """The verifier's figures over the runs whose draft reached it; no lines without it."""
+    verdicts = [v for r in runs if (v := r.verifier) is not None]
+    if not verdicts:
+        return []
+    n = len(verdicts)
+    lines = ["Verificador:"]
+    lines.append(f"  {'respuestas verificadas':44} {n}")
+    clean = sum(v["outcome"] == "passed" for v in verdicts)
+    lines.append(f"  {'pasan sin reparar':44} {_share(clean, n)}")
+    repaired = [v for v in verdicts if v["attempts"]]
+    lines.append(f"  {'reparadas (una llamada más)':44} {_share(len(repaired), n)}")
+    resolved = sum(v["outcome"] == "repaired" for v in repaired)
+    lines.append(f"  {'  resueltas':44} {resolved}/{len(repaired)}")
+    reasons = [str(v["reason"]) for v in verdicts if v["outcome"] == "unresolved"]
+    detail = ", ".join(f"{k}×{reasons.count(k)}" for k in sorted(set(reasons)))
+    lines.append(
+        f"  {'no resueltas (se emiten igual)':44} {_share(len(reasons), n)}"
+        + (f"  ({detail})" if detail else "")
+    )
+    lines.append(f"  {'sin presupuesto para reparar':44} {reasons.count('sin_presupuesto')}")
+    rules = [str(x["rule"]) for v in verdicts for x in v["violations"]]
+    histogram = ", ".join(f"{k}×{rules.count(k)}" for k in sorted(set(rules))) or "—"
+    lines.append(f"  {'violaciones (primer borrador)':44} {histogram}")
+    return lines
+
+
 def summary(runs: Sequence[CaseRun]) -> str:
     """Per case, per check and per category, plus the overall pass rate, the latency and the
-    tokens, and the router's figures when it ran."""
+    tokens, and the router's and the verifier's figures when they ran."""
     lines: list[str] = []
     by_case: dict[str, list[CaseRun]] = {}
     for run in runs:
@@ -562,6 +620,7 @@ def summary(runs: Sequence[CaseRun]) -> str:
             "modelo"
         )
     lines.extend(router_summary(runs))
+    lines.extend(verifier_summary(runs))
     lines.append(
         f"Total: {sum(r.passed for r in runs)}/{len(runs)} corridas pasan todas las "
         f"comprobaciones ({pass_rate(runs):.1f} %)"

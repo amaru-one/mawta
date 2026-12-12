@@ -346,7 +346,12 @@ def test_chat_eval_takes_the_router_from_the_flags_or_the_environment(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     monkeypatch.chdir(tmp_path)  # no .env: only what this test sets
-    for name in ("CHAT_ROUTER_ENABLED", "CHAT_ROUTER_MODEL", "CHAT_ROUTER_REASONING_EFFORT"):
+    for name in (
+        "CHAT_ROUTER_ENABLED",
+        "CHAT_ROUTER_MODEL",
+        "CHAT_ROUTER_REASONING_EFFORT",
+        "CHAT_VERIFIER_ENABLED",
+    ):
         monkeypatch.delenv(name, raising=False)
     db = EvalDatabase("x", "postgres://a", "postgres://b", "postgres://c", "postgres://d")
 
@@ -355,12 +360,42 @@ def test_chat_eval_takes_the_router_from_the_flags_or_the_environment(
         return chat_eval.eval_settings(args, db)
 
     assert not settings().chat_router_enabled
-    assert chat_eval.run_suffix(settings()) == " · sin router"
+    assert chat_eval.run_suffix(settings()) == " · sin router · sin verificador"
     monkeypatch.setenv("CHAT_ROUTER_ENABLED", "true")
     assert settings().chat_router_enabled
-    assert chat_eval.run_suffix(settings()) == " · router"
+    assert chat_eval.run_suffix(settings()) == " · router · sin verificador"
     assert not settings("--no-router").chat_router_enabled
     cfg = settings("--router", "--router-model", "local:small", "--router-reasoning-effort", "low")
     assert cfg.chat_router_enabled and cfg.chat_router_model == "local:small"
     assert cfg.chat_router_reasoning_effort == "low"
-    assert chat_eval.run_suffix(cfg) == " · router local:small"
+    assert chat_eval.run_suffix(cfg) == " · router local:small · sin verificador"
+
+
+def test_the_verifier_is_off_by_default_and_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.delenv("CHAT_VERIFIER_ENABLED", raising=False)
+    assert not Settings(**BASE).chat_verifier_enabled
+    monkeypatch.setenv("CHAT_VERIFIER_ENABLED", "true")
+    assert Settings(**BASE).chat_verifier_enabled
+
+
+def test_chat_eval_takes_the_verifier_from_the_flags_or_the_environment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.chdir(tmp_path)  # no .env: only what this test sets
+    for name in ("CHAT_ROUTER_ENABLED", "CHAT_ROUTER_MODEL", "CHAT_VERIFIER_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+    db = EvalDatabase("x", "postgres://a", "postgres://b", "postgres://c", "postgres://d")
+
+    def settings(*argv: str) -> Settings:
+        args = chat_eval._parser().parse_args(["--model", "local:qwen", *argv])  # pyright: ignore[reportPrivateUsage]
+        return chat_eval.eval_settings(args, db)
+
+    assert not settings().chat_verifier_enabled
+    assert settings("--verifier").chat_verifier_enabled
+    assert chat_eval.run_suffix(settings("--verifier")) == " · sin router · verificador"
+    monkeypatch.setenv("CHAT_VERIFIER_ENABLED", "true")
+    assert settings().chat_verifier_enabled
+    assert not settings("--no-verifier").chat_verifier_enabled
+    assert chat_eval.run_suffix(settings("--router")) == " · router · verificador"

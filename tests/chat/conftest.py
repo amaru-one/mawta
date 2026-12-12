@@ -125,8 +125,8 @@ class _RecordedSpan:
 
 
 class RecordedQuestion:
-    """One question as a RecordingTracer saw it: its base system prompt, the router's span and
-    every tool span."""
+    """One question as a RecordingTracer saw it: its base system prompt, the router's span, every
+    tool span and every verdict of the verifier."""
 
     trace_id: str | None = None
 
@@ -135,6 +135,7 @@ class RecordedQuestion:
         self.system = system
         self.routers: list[dict[str, Any]] = []
         self.tools: list[dict[str, Any]] = []
+        self.verifications: list[dict[str, Any]] = []
 
     def tool(self, name: str, tool_input: Any):
         record: dict[str, Any] = {"name": name, "input": tool_input}
@@ -148,6 +149,9 @@ class RecordedQuestion:
 
     def model_turn(self, turn: ModelTurn) -> None:
         return None
+
+    def verification(self, check: dict[str, Any]) -> None:
+        self.verifications.append(check)
 
     def finish(
         self, *, answer: str, blocks: list[dict[str, Any]], latency_ms: int, stop_reason: str
@@ -212,7 +216,8 @@ async def chat_client_for(
     databases: Databases, tmp_path: Any
 ) -> AsyncIterator[Callable[..., Awaitable[httpx.AsyncClient]]]:
     """chat_client_for(chat_llm, chat_tracer, chat_router, **settings) -> an httpx client at
-    /api/v1/chat on a fresh app. The router runs only with chat_router_enabled=True."""
+    /api/v1/chat on a fresh app. The router runs only with chat_router_enabled=True, the verifier
+    only with chat_verifier_enabled=True."""
     from contextlib import AsyncExitStack
 
     async with AsyncExitStack() as stack:
