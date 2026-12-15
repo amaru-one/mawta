@@ -22,12 +22,14 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from chat.answer_rules import (
+    fix_block_position,
     invented_level_words,
     invented_numbers,
     judgements,
     markdown_table,
     numbered_people_line,
     promises_visual_block,
+    wrong_block_position,
 )
 from chat.prompt import SchoolContext, calendar_anchor
 
@@ -38,6 +40,7 @@ Rule = Literal[
     "juicio",
     "nombres_de_nivel",
     "promesa_de_bloque",
+    "posicion_de_bloque",
 ]
 
 # The numbers a correction names; the rest are counted.
@@ -137,7 +140,22 @@ def verify_answer(
         promised = promises_visual_block(text)
         if promised is not None:
             found.append(Violation("promesa_de_bloque", (promised,)))
+    else:
+        wrong_pos = wrong_block_position(text)
+        if wrong_pos is not None:
+            found.append(Violation("posicion_de_bloque", (wrong_pos,)))
     return found
+
+
+def fix_local_rules(text: str, violations: Iterable[Violation]) -> str:
+    """Apply deterministic local fixes that need no model call."""
+    rules = {v.rule for v in violations}
+    out = text
+    if "lista_de_personas" in rules:
+        out = unnumber_lists(out)
+    if "posicion_de_bloque" in rules:
+        out = fix_block_position(out)
+    return out
 
 
 def unnumber_lists(text: str) -> str:
@@ -212,6 +230,12 @@ def correction(violations: Iterable[Violation]) -> str:
                 f"- It claims a chart, table or link is visible below ({_quoted(items)}), but no "
                 "visual block was emitted for this answer. Remove any reference to a chart, table "
                 "or link below and state the answer cleanly in text."
+            )
+        elif violation.rule == "posicion_de_bloque":
+            lines.append(
+                f"- It says the visual block appears above ({_quoted(items)}), but charts, tables "
+                "and links always render below your text. Replace 'arriba' with 'abajo' or 'a "
+                "continuación'."
             )
         else:
             lines.append(

@@ -236,3 +236,64 @@ def test_an_invented_level_is_found_outside_a_quotation_or_in_a_short_quoted_lab
     # And with no results, every quotation counts.
     note = '"Me toca estar ahí sentada con ella para que pueda decir aunque sea lo básico."'
     assert invented_level_words(note) == ["basico"]
+
+
+def test_wrong_block_position_and_deterministic_fix():
+    from chat.answer_rules import fix_block_position, wrong_block_position
+
+    assert wrong_block_position("El detalle se muestra arriba.") == "se muestra arriba"
+    assert fix_block_position("El detalle se muestra arriba.") == "El detalle se muestra abajo."
+    assert (
+        fix_block_position("Puedes ver el gráfico de arriba con el total.")
+        == "Puedes ver el gráfico de abajo con el total."
+    )
+    assert (
+        fix_block_position("Arriba aparece la tabla con las competencias.")
+        == "Abajo aparece la tabla con las competencias."
+    )
+    # Unrelated uses of "arriba" must never be flagged or altered.
+    for safe in (
+        "El logro está arriba del 50 %.",
+        "La tendencia apunta hacia arriba en Matemática.",
+        "El gráfico se muestra abajo.",
+    ):
+        assert wrong_block_position(safe) is None, safe
+        assert fix_block_position(safe) == safe
+
+
+def test_director_requested_table_and_as_table_projection():
+    from chat.answer_rules import director_requested_table
+    from chat.tools import blocks
+
+    assert director_requested_table("Muéstrame en tabla los niveles de logro por área")
+    assert director_requested_table("Dame una tabla comparando Trimestre I y Trimestre II")
+    assert not director_requested_table("Muéstrame un gráfico de niveles de logro")
+    assert not director_requested_table("Muéstrame un gráfico de barras y su tabla")
+    assert not director_requested_table("¿Cuántos alumnos tienen C en 5to A?")
+
+    stacked = blocks.stacked_bars(
+        "Niveles por área",
+        [("Matemática", [5, 10, 8, 2]), ("Comunicación", [4, 12, 6, 3])],
+        "Nota.",
+        total=("Total", [9, 22, 14, 5]),
+    )
+    as_tbl = blocks.as_table(stacked)
+    assert as_tbl["tipo"] == "tabla"
+    assert as_tbl["columnas"] == ["Grupo", "AD", "A", "B", "C", "Total"]
+    assert as_tbl["filas"][-1] == ["Total", 9, 22, 14, 5, 50]
+
+    lines = blocks.trend_lines(
+        "Evolución",
+        ["T-I", "T-II"],
+        [{"etiqueta": "A+AD", "valores": [50.0, 40.0], "tono": "ad"}],
+        "Nota.",
+        categorias=["AD", "A", "B", "C"],
+        por_periodo_niveles=[
+            {"periodo": "T-I", "valores": [5, 20, 20, 5], "porcentajes": [10.0, 40.0, 40.0, 10.0]},
+            {"periodo": "T-II", "valores": [4, 16, 25, 5], "porcentajes": [8.0, 32.0, 50.0, 10.0]},
+        ],
+    )
+    lines_tbl = blocks.as_table(lines)
+    assert lines_tbl["tipo"] == "tabla"
+    assert lines_tbl["columnas"] == ["Nivel (%)", "T-I", "T-II"]
+    assert [r[0] for r in lines_tbl["filas"]] == ["AD", "A", "B", "C"]

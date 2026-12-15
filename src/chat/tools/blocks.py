@@ -139,6 +139,175 @@ def trend_lines(
     return out
 
 
+def _signed_delta(value: Any) -> str | None:
+    if not isinstance(value, (int, float)):
+        return None
+    rounded = round(float(value), 1)
+    if rounded == 0:
+        return "0.0"
+    return f"{'+' if rounded > 0 else ''}{rounded:.1f}"
+
+
+def as_table(block: dict[str, Any]) -> dict[str, Any]:
+    """Deterministically project any visual data block into a standalone `tabla` block.
+
+    Used when the director explicitly asks for a table (e.g. "en tabla", "muéstrame una tabla")
+    so tables render directly without chart chrome or view toggles. Blocks that are already
+    `tabla` or `enlace_bloque` are returned unchanged.
+    """
+    kind = block.get("tipo")
+    if kind in ("tabla", "enlace_bloque", "texto", "error"):
+        return block
+    title = str(block.get("titulo") or "")
+    note = str(block.get("nota") or "")
+
+    if kind == "barras_apiladas":
+        categories = [str(c) for c in (block.get("categorias") or LEVELS)]
+        rows: list[list[Any]] = []
+        for g in block.get("grupos") or []:
+            vals = [
+                g["valores"][i] if i < len(g.get("valores") or []) else 0
+                for i in range(len(categories))
+            ]
+            rows.append(
+                [g.get("etiqueta", ""), *vals, sum(v for v in vals if isinstance(v, (int, float)))]
+            )
+        total = block.get("total")
+        if isinstance(total, dict) and len(rows) > 1:
+            tvals = [
+                total["valores"][i] if i < len(total.get("valores") or []) else 0
+                for i in range(len(categories))
+            ]
+            rows.append(
+                [
+                    total.get("etiqueta", "Total"),
+                    *tvals,
+                    sum(v for v in tvals if isinstance(v, (int, float))),
+                ]
+            )
+        return table(title, ["Grupo", *categories, "Total"], rows, note)
+
+    if kind == "barras_variacion":
+        a = str(block.get("periodo_inicial") or "Inicial")
+        b = str(block.get("periodo_final") or "Final")
+
+        def _delta_row(g: dict[str, Any]) -> list[Any]:
+            return [
+                g.get("etiqueta", ""),
+                g.get("logro_inicial"),
+                g.get("logro_final"),
+                _signed_delta(g.get("var_logro")),
+                g.get("c_inicial"),
+                g.get("c_final"),
+                _signed_delta(g.get("var_c")),
+                g.get("alumnos_c_inicial"),
+                g.get("alumnos_c_final"),
+            ]
+
+        rows = [_delta_row(g) for g in (block.get("grupos") or [])]
+        if isinstance(block.get("total"), dict):
+            rows.append(_delta_row(block["total"]))
+        return table(
+            title,
+            [
+                "Grupo",
+                f"% A+AD {a}",
+                f"% A+AD {b}",
+                "Var. A+AD",
+                f"% C {a}",
+                f"% C {b}",
+                "Var. C",
+                f"Alumnos con C {a}",
+                f"Alumnos con C {b}",
+            ],
+            rows,
+            note,
+        )
+
+    if kind == "lineas":
+        eje_x = [str(x) for x in (block.get("eje_x") or [])]
+        categories = [str(c) for c in (block.get("categorias") or LEVELS)]
+        grupos_niveles = block.get("grupos_niveles")
+        if isinstance(grupos_niveles, list) and grupos_niveles:
+            rows = []
+            for g in grupos_niveles:
+                for p_idx, counts in enumerate(g.get("periodos") or []):
+                    if not isinstance(counts, list):
+                        continue
+                    total_c = sum(v for v in counts if isinstance(v, (int, float)))
+                    if total_c <= 0:
+                        continue
+                    period_lbl = eje_x[p_idx] if p_idx < len(eje_x) else ""
+                    vals = [counts[i] if i < len(counts) else 0 for i in range(len(categories))]
+                    rows.append([g.get("etiqueta", ""), period_lbl, *vals, total_c])
+            return table(title, ["Grupo", "Periodo", *categories, "Total"], rows, note)
+        por_periodo = block.get("por_periodo_niveles")
+        if isinstance(por_periodo, list) and por_periodo and not block.get("series_por_metrica"):
+            unit = str(block.get("unidad") or "%")
+            suffix = f" ({unit})" if unit else ""
+            rows = []
+            for c_idx, cat in enumerate(categories):
+                row_vals: list[Any] = []
+                for p in por_periodo:
+                    pcts = p.get("porcentajes")
+                    if isinstance(pcts, list) and c_idx < len(pcts) and pcts[c_idx] is not None:
+                        row_vals.append(pcts[c_idx])
+                    else:
+                        vals = p.get("valores") or []
+                        tot = sum(v for v in vals if isinstance(v, (int, float)))
+                        val = vals[c_idx] if c_idx < len(vals) else 0
+                        row_vals.append(round((val / tot) * 100, 1) if tot > 0 else None)
+                rows.append([cat, *row_vals])
+            return table(title, [f"Nivel{suffix}", *eje_x], rows, note)
+        unit = str(block.get("unidad") or "")
+        suffix = f" ({unit})" if unit else ""
+        rows = [
+            [s.get("etiqueta", ""), *(s.get("valores") or [])] for s in (block.get("series") or [])
+        ]
+        return table(title, [f"Serie{suffix}", *eje_x], rows, note)
+
+    if kind == "barras":
+        series = list(block.get("series") or [])
+        multi = len(series) > 1
+        cols = [
+            "Grupo",
+            *[str(s.get("etiqueta", "")) for s in series],
+            *(["Total"] if multi else []),
+        ]
+        rows = []
+        for g in block.get("grupos") or []:
+            label = str(g.get("etiqueta") or "")
+            if g.get("subtitulo"):
+                label = f"{label} ({g['subtitulo']})"
+            vals = [
+                g["valores"][i] if i < len(g.get("valores") or []) else 0
+                for i in range(len(series))
+            ]
+            if multi:
+                rows.append([label, *vals, sum(v for v in vals if isinstance(v, (int, float)))])
+            else:
+                rows.append([label, *vals])
+        return table(title, cols, rows, note)
+
+    if kind == "matriz":
+        cols = ["Área", "Competencia", *[str(c) for c in (block.get("columnas") or [])]]
+        filas = list(block.get("filas") or [])
+        rows = []
+        for idx, f in enumerate(filas):
+            grp = f.get("grupo", "")
+            prev_grp = filas[idx - 1].get("grupo", "") if idx > 0 else None
+            rows.append(
+                [
+                    "" if idx > 0 and prev_grp == grp else grp,
+                    f.get("etiqueta", ""),
+                    *(f.get("celdas") or []),
+                ]
+            )
+        return table(title, cols, rows, note)
+
+    return block
+
+
 def block_item_count(block: dict[str, Any]) -> int:
     """Visual item count of a data block (rows for tables, groups for bar charts)."""
     kind = block.get("tipo")

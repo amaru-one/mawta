@@ -283,9 +283,40 @@ _VISUAL_REQUEST = re.compile(
     r"|cuadro\s+(?:comparativo|resumen|de\s+niveles|de\s+avance|estadistico)"
     r")\b"
 )
+_CHART_REQUEST = re.compile(
+    r"\b(?:"
+    r"grafic\w*|visualiz\w*|diagrama\w*"
+    r"|(?:grafico|diagrama)\s+de\s+(?:barras?|lineas?|torta|pastel|dona)"
+    r"|en\s+(?:barras?|dona|torta|pastel|lineas?)"
+    r")\b"
+)
+_TABLE_REQUEST = re.compile(r"\btablas?\b")
 _FULL_LIST_REQUEST = re.compile(
     r"\b(?:lista\s+completa|listado\s+completo|detalle\s+completo|ver\s+todos|"
     r"todos\s+los\s+(?:alumnos|estudiantes|docentes|casos)|ver\s+el\s+detalle|enlace)\b"
+)
+
+# Phrases that place a rendered block *above* the text ("se muestra arriba", "el gráfico de arriba",
+# "arriba aparece la tabla"). Visual blocks always render BELOW the assistant's text in Mawta.
+# Unrelated uses of "arriba" ("arriba del 50%", "hacia arriba") never match.
+_WRONG_BLOCK_POS_VERBS = (
+    r"(?:se\s+muestra|aparece|est[aá]\s+(?:visible|disponible)|visible|disponible|"
+    r"figura|se\s+encuentra|se\s+presenta|se\s+ve|se\s+detalla)"
+)
+_WRONG_BLOCK_POS_NOUNS = (
+    r"(?:gr[aá]fico(?:\s+de\s+(?:barras|l[ií]neas|dona|torta|evoluci[oó]n|variaci[oó]n))?|"
+    r"tabla|matriz|cuadro|diagrama|enlace|link|resumen\s+visual|detalle)"
+)
+_WRONG_POSITION_AFTER = re.compile(
+    rf"(\b(?:{_WRONG_BLOCK_POS_VERBS}|"
+    rf"{_WRONG_BLOCK_POS_NOUNS}\s+(?:de|que\s+aparece|visible|mostrad[oa]|est[aá]))\s+)"
+    r"(arriba)\b(?!\s+(?:de|del)\b)",
+    re.IGNORECASE,
+)
+_WRONG_POSITION_BEFORE = re.compile(
+    rf"\b(arriba)(\s+(?:{_WRONG_BLOCK_POS_VERBS}|est[aá]|tienes|puedes\s+ver|ver[aá]s)\s+"
+    rf"(?:el|la|un|una)\s+{_WRONG_BLOCK_POS_NOUNS}\b)",
+    re.IGNORECASE,
 )
 
 # Framing that turns a mention of a chart/table/link into an offer, clarification prompt,
@@ -335,9 +366,41 @@ def director_requested_visual(question: str) -> bool:
     return _VISUAL_REQUEST.search(normalize(question)) is not None
 
 
+def director_requested_table(question: str) -> bool:
+    """Whether the director explicitly asked for a standalone table (without asking for a chart)."""
+    norm = normalize(question)
+    return _TABLE_REQUEST.search(norm) is not None and _CHART_REQUEST.search(norm) is None
+
+
 def director_requested_full_list(question: str) -> bool:
     """Whether the director's question explicitly asks for a full list, detail or link."""
     return _FULL_LIST_REQUEST.search(normalize(question)) is not None
+
+
+def wrong_block_position(text: str) -> str | None:
+    """The first phrase claiming a visual block appears above the text ("se muestra arriba",
+    "el gráfico de arriba"), or None. Unrelated uses ("arriba del 50%", "hacia arriba") are
+    ignored."""
+    for pattern in (_WRONG_POSITION_AFTER, _WRONG_POSITION_BEFORE):
+        m = pattern.search(text)
+        if m:
+            return m.group(0)
+    return None
+
+
+def _replace_arriba(word: str) -> str:
+    if word.isupper():
+        return "ABAJO"
+    if word[0].isupper():
+        return "Abajo"
+    return "abajo"
+
+
+def fix_block_position(text: str) -> str:
+    """Deterministically rewrite block-position phrases from 'arriba' to 'abajo' while leaving
+    unrelated uses of 'arriba' untouched."""
+    fixed = _WRONG_POSITION_AFTER.sub(lambda m: f"{m.group(1)}{_replace_arriba(m.group(2))}", text)
+    return _WRONG_POSITION_BEFORE.sub(lambda m: f"{_replace_arriba(m.group(1))}{m.group(2)}", fixed)
 
 
 def _split_sentences(text: str) -> list[str]:

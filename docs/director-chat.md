@@ -266,6 +266,11 @@ text promises a chart, table or link below (`promises_visual_block` in `src/chat
 while keeping large >15-row lists suppressed on plain "who" questions). If the text promises a
 visual block when no block was emitted or rescued (for example `sin_datos` or no data tool ran),
 the post-verifier flags `promesa_de_bloque` so the one repair turn removes the false reference.
+When a block is shown and the draft erroneously refers to it as appearing *above* the text (for
+example `"se muestra arriba"`), the verifier flags `posicion_de_bloque` and rewrites it locally to
+`"abajo"` without an extra model call. When the director explicitly requests a table (and not a
+chart), `blocks.as_table()` projects the emitted or rescued visual block into a standalone `tabla`
+block so tables render directly without chart chrome or toggles.
 The result tells the model whether the block was shown (`bloque_mostrado`). Achievement-level
 tools (`resumen_de_niveles`, `comparar_periodos`, `evolucion_temporal`) also expose
 `periodos_sin_niveles` (and a Spanish note on the block) whenever active or subsequent periods of

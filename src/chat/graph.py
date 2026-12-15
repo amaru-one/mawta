@@ -63,7 +63,9 @@ from langgraph.graph import END, START, StateGraph
 
 from chat.answer_rules import (
     director_requested_full_list,
+    director_requested_table,
     director_requested_visual,
+    fix_block_position,
     promises_visual_block,
 )
 from chat.compaction import compact_messages, is_empty_answer, sanitize_messages
@@ -92,17 +94,19 @@ from chat.tools import (
     run_tool,
     scoped_tools,
 )
-from chat.tools.blocks import is_large_block
+from chat.tools.blocks import as_table, is_large_block
 from chat.tools.resolve import drop_unsaid_stage
 from chat.tools.scope import NO_TOOL_TOOL, OUT_OF_SCOPE, OUT_OF_SCOPE_TOOL
 from chat.tracing import QuestionTrace, no_question
 from chat.verifier import (
     answer_sources,
     correction,
+    fix_local_rules,
     strip_correction_preamble,
-    unnumber_lists,
     verify_answer,
 )
+
+_LOCAL_REPAIR_RULES = frozenset({"lista_de_personas", "posicion_de_bloque"})
 
 log = logging.getLogger(__name__)
 
@@ -267,6 +271,12 @@ def _last_question(messages: list[dict[str, Any]]) -> str:
         if msg.get("role") == "user" and isinstance(msg.get("content"), str):
             return msg["content"]
     return ""
+
+
+def _finalize_block(block: dict[str, Any], question: str) -> dict[str, Any]:
+    """When the director explicitly asked for a table (and not a chart), convert visual blocks into
+    a standalone `tabla` block so tables render directly without chart chrome or toggles."""
+    return as_table(block) if director_requested_table(question) else block
 
 
 def _select_rescued_block(
@@ -469,9 +479,29 @@ def build_graph(
         # still goes out before its error.
         released: list[str] = []
         defer = verify and turn.stop_reason not in NOT_VERIFIED
+        emitted = state.get("emitted_blocks") or 0
+        rescued_now: dict[str, Any] | None = None
+        held_text = "".join(held)
+        if not defer and not has_tool_calls(turn.message) and turn.stop_reason not in NOT_VERIFIED:
+            question = _last_question(state["messages"])
+            if emitted == 0:
+                rescued_now = _select_rescued_block(
+                    question,
+                    held_text,
+                    state.get("candidate_blocks") or [],
+                )
+                if rescued_now is not None:
+                    rescued_now = _finalize_block(rescued_now, question)
+            if emitted > 0 or rescued_now is not None:
+                fixed_text = fix_block_position(held_text)
+                if fixed_text != held_text:
+                    held_text = fixed_text
+                    turn = dataclasses.replace(
+                        turn, message={**turn.message, "content": fixed_text}
+                    )
         turn = hold_turn_text(
             turn,
-            "".join(held),
+            held_text,
             released.append if defer else lambda text: writer({"kind": "text", "delta": text}),
         )
         _trace(configurable).model_turn(turn)
@@ -505,22 +535,9 @@ def build_graph(
             )
         elif turn.stop_reason == "length" and not has_tool_calls(turn.message):
             writer({"kind": "error", "codigo": "cortada", "mensaje": CUT_OFF})
-        emitted = state.get("emitted_blocks") or 0
-        if (
-            not defer
-            and not has_tool_calls(turn.message)
-            and turn.stop_reason not in NOT_VERIFIED
-            and emitted == 0
-        ):
-            final_text = str(turn.message.get("content") or "")
-            rescued = _select_rescued_block(
-                _last_question(state["messages"]),
-                final_text,
-                state.get("candidate_blocks") or [],
-            )
-            if rescued is not None:
-                writer({"kind": "block", "block": rescued})
-                emitted = 1
+        if rescued_now is not None:
+            writer({"kind": "block", "block": rescued_now})
+            emitted = 1
         return {
             "messages": [turn.message],
             "model_calls": state["model_calls"] + 1,
@@ -603,20 +620,20 @@ def build_graph(
         attempt = state.get("repair_attempts") or 0
         emitted = state.get("emitted_blocks") or 0
         candidates = state.get("candidate_blocks") or []
-        rescued = (
-            None
-            if emitted > 0
-            else _select_rescued_block(_last_question(state["messages"]), pending.text, candidates)
-        )
+        question = _last_question(state["messages"])
+        rescued = None if emitted > 0 else _select_rescued_block(question, pending.text, candidates)
+        if rescued is not None:
+            rescued = _finalize_block(rescued, question)
         results, sources = answer_sources(state["messages"], configurable.get("school"))
         has_block = bool(emitted > 0 or rescued is not None)
         violations = verify_answer(
             pending.text, results=results, sources=sources, has_block=has_block
         )
         local = False
-        if violations and all(v.rule == "lista_de_personas" for v in violations):
-            # A numbered list of people is fixed without the model: its lines become bullets.
-            text = unnumber_lists(pending.text)
+        if violations and all(v.rule in _LOCAL_REPAIR_RULES for v in violations):
+            # Numbered lists of people and "se muestra arriba" block-position slips are fixed
+            # deterministically without another model call.
+            text = fix_local_rules(pending.text, violations)
             if not verify_answer(text, results=results, sources=sources, has_block=has_block):
                 first = {
                     "attempt": attempt,
@@ -772,6 +789,7 @@ def build_graph(
         results = []
         emitted = state.get("emitted_blocks") or 0
         candidates = list(state.get("candidate_blocks") or [])
+        question = _last_question(state["messages"])
         for call, tool_in, outcome in outcomes:
             name = call["function"]["name"]
             # Only a call that asked to show its block reaches the director immediately; blocks
@@ -779,7 +797,7 @@ def build_graph(
             # director asked for a visual or the final answer promises one below.
             if block_requested(tool_in) and outcome.blocks:
                 for shown in outcome.blocks:
-                    writer({"kind": "block", "block": shown})
+                    writer({"kind": "block", "block": _finalize_block(shown, question)})
                 emitted += len(outcome.blocks)
             elif outcome.candidate_blocks:
                 candidates.extend(outcome.candidate_blocks)
