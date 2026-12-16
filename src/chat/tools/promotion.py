@@ -176,7 +176,11 @@ def _promotion_chart(
         {"etiqueta": "Iría a recuperación", "valor": counts[RECOVERY], "tono": "warning"},
         {"etiqueta": "Promoverían", "valor": counts[PROMOTED], "tono": "ok"},
     ]
-    unit = "por sección" if by_section else "por grado"
+    unit = (
+        groups[0]["etiqueta"]
+        if len(groups) == 1
+        else ("por sección" if by_section else "por grado")
+    )
     return blocks.bars(
         f"Proyección de promoción ({unit}): {resolve.label(last)}",
         series,

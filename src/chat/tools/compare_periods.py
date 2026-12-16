@@ -173,10 +173,15 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         result["periodos_sin_niveles"] = missing_terms
 
     a, b = resolve.label(first), resolve.label(second)
+    title = (
+        f"Comparación {a} → {b}: {names[0]}"
+        if len(names) == 1
+        else f"Comparación {a} → {b} por {levels.GROUPING_LABEL[agrupar_por]}"
+    )
 
     chart = (
         blocks.delta_bars(
-            f"Comparación {a} → {b} por {levels.GROUPING_LABEL[agrupar_por]}",
+            title,
             a,
             b,
             [_delta_group(n, before.group(n), after.group(n)) for n in names],

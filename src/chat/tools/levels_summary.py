@@ -80,9 +80,14 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         )
         + resolve.periods_without_levels_note(missing_terms)
     )
+    title = (
+        f"Niveles de logro en {summary.groups[0].name}: {resolve.label(term)}"
+        if len(summary.groups) == 1
+        else f"Niveles de logro por {levels.GROUPING_LABEL[agrupar_por]}: {resolve.label(term)}"
+    )
     bars = (
         blocks.stacked_bars(
-            f"Niveles de logro por {levels.GROUPING_LABEL[agrupar_por]}: {resolve.label(term)}",
+            title,
             [(g.name, g.counts) for g in summary.groups],
             note,
             total=("Total", totals),

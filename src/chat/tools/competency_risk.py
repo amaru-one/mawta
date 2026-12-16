@@ -138,8 +138,9 @@ def _grade_chart(
         ]
         subtitle = "por grado"
 
+    group_label = groups[0]["etiqueta"] if len(groups) == 1 else subtitle
     return blocks.bars(
-        f"Alumnos en riesgo por competencia ({subtitle}): hasta {resolve.label(last)}",
+        f"Alumnos en riesgo por competencia ({group_label}): hasta {resolve.label(last)}",
         [{"clave": "alumnos", "etiqueta": "Alumnos en riesgo", "tono": "danger"}],
         groups,
         f"Alumnos únicos con C en la misma competencia en {minimum} o más periodos seguidos, "
@@ -167,8 +168,13 @@ def _area_chart(
         {"etiqueta": "Alumnos en riesgo", "valor": total_students, "tono": "danger"},
         {"etiqueta": "Casos (alumno × competencia)", "valor": len(found), "tono": "neutral"},
     ]
+    title = (
+        f"Alumnos en riesgo en {groups[0]['etiqueta']}: hasta {resolve.label(last)}"
+        if len(groups) == 1
+        else f"Alumnos en riesgo por área: hasta {resolve.label(last)}"
+    )
     return blocks.bars(
-        f"Alumnos en riesgo por área: hasta {resolve.label(last)}",
+        title,
         [{"clave": "alumnos", "etiqueta": "Alumnos en riesgo", "tono": "danger"}],
         groups,
         f"Alumnos únicos con racha de C ({minimum}+ periodos) en cada área, hasta {last['name']} · "

@@ -450,6 +450,27 @@ async def test_the_comparison_delta_bars_block_has_every_group_and_a_total(chat_
     assert len(block["total"]["niveles_final"]) == 4
     assert out.result["periodos_sin_niveles"] == ["Bimestre IV"]
     assert "Bimestre IV aún no registra niveles de logro." in block["nota"]
+    assert "por área" in block["titulo"]
+
+
+async def test_single_area_chart_titles_name_the_area_instead_of_por_area(chat_url: str):
+    summary = await call(
+        chat_url,
+        "resumen_de_niveles",
+        {"area": "mate", "agrupar_por": "area"},
+        show=True,
+    )
+    assert summary.blocks[0]["titulo"] == "Niveles de logro en Matemática: B-III"
+    assert "por área" not in summary.blocks[0]["titulo"]
+
+    comparison = await call(
+        chat_url,
+        "comparar_periodos",
+        {"area": "mate", "agrupar_por": "area"},
+        show=True,
+    )
+    assert comparison.blocks[0]["titulo"] == "Comparación B-II → B-III: Matemática"
+    assert "por área" not in comparison.blocks[0]["titulo"]
 
 
 # --- alumnos_con_c --------------------------------------------------------------------------

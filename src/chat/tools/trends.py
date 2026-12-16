@@ -613,8 +613,13 @@ async def _run_weekly_attendance(
     }
     if period_note:
         result["aviso_periodo"] = period_note
+    title = (
+        f"Evolución semanal de asistencia en {chart_series[0]['etiqueta']}: {period_label}"
+        if len(chart_series) == 1
+        else f"Evolución semanal de asistencia por {levels.GROUPING_LABEL[agrupar_por]}: {period_label}"
+    )
     chart = blocks.trend_lines(
-        f"Evolución semanal de asistencia por {levels.GROUPING_LABEL[agrupar_por]}: {period_label}",
+        title,
         x_labels,
         chart_series,
         (
