@@ -315,7 +315,9 @@ async def _answer(
                     elif kind == "block":
                         # Hold data blocks until the answer text finishes so they always appear
                         # below the explanation (and oversized blocks can carry message_id).
-                        pending_blocks.append(chunk["block"])
+                        # Deduplicate identical blocks when the model repeats the same tool call.
+                        if chunk["block"] not in pending_blocks:
+                            pending_blocks.append(chunk["block"])
                     elif kind == "tool_call":
                         tool_calls.append({k: v for k, v in chunk.items() if k != "kind"})
                     elif kind == "usage":

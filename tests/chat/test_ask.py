@@ -246,6 +246,34 @@ async def test_one_answer_chains_tools_and_shows_only_the_block_it_asks_for(
     assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto", "tabla"]
 
 
+async def test_duplicate_identical_blocks_in_one_turn_are_emitted_once(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        tool_turn(
+            "call_1",
+            '{"area": "Matemática", "agrupar_por": "area", "mostrar_bloque": true}',
+            name="resumen_de_niveles",
+        ),
+        tool_turn(
+            "call_2",
+            '{"area": "Matemática", "agrupar_por": "area", "mostrar_bloque": true}',
+            name="resumen_de_niveles",
+        ),
+        text_turn("Aquí tienes los niveles de Matemática."),
+    )
+
+    events = await ask(client, me, thread["id"], "Muéstrame el gráfico de Matemática")
+
+    assert [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")] == [
+        "barras_apiladas"
+    ]
+    messages = (await client.get(f"/threads/{thread['id']}/messages", headers=me)).json()
+    assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto", "barras_apiladas"]
+
+
 async def test_a_question_to_clarify_reaches_the_model_without_a_block(
     client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
 ):
