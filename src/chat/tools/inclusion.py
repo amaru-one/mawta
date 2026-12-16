@@ -186,7 +186,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         **rows_for_model(shown_rows),
     }
     table = blocks.table(
-        f"Seguimiento de inclusión — {resolve.label(term)}",
+        f"Seguimiento de inclusión: {resolve.label(term)}",
         [
             "Alumno",
             "Sección",

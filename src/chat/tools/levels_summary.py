@@ -82,7 +82,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     )
     bars = (
         blocks.stacked_bars(
-            f"Niveles de logro por {levels.GROUPING_LABEL[agrupar_por]} — {resolve.label(term)}",
+            f"Niveles de logro por {levels.GROUPING_LABEL[agrupar_por]}: {resolve.label(term)}",
             [(g.name, g.counts) for g in summary.groups],
             note,
             total=("Total", totals),

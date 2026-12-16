@@ -139,7 +139,7 @@ def _grade_chart(
         subtitle = "por grado"
 
     return blocks.bars(
-        f"Alumnos en riesgo por competencia ({subtitle}) — hasta {resolve.label(last)}",
+        f"Alumnos en riesgo por competencia ({subtitle}): hasta {resolve.label(last)}",
         [{"clave": "alumnos", "etiqueta": "Alumnos en riesgo", "tono": "danger"}],
         groups,
         f"Alumnos únicos con C en la misma competencia en {minimum} o más periodos seguidos, "
@@ -168,7 +168,7 @@ def _area_chart(
         {"etiqueta": "Casos (alumno × competencia)", "valor": len(found), "tono": "neutral"},
     ]
     return blocks.bars(
-        f"Alumnos en riesgo por área — hasta {resolve.label(last)}",
+        f"Alumnos en riesgo por área: hasta {resolve.label(last)}",
         [{"clave": "alumnos", "etiqueta": "Alumnos en riesgo", "tono": "danger"}],
         groups,
         f"Alumnos únicos con racha de C ({minimum}+ periodos) en cada área, hasta {last['name']} · "
@@ -328,7 +328,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             block = _area_chart(found, last, scope, minimum, total_students)
         else:
             block = blocks.table(
-                f"Alumnos en riesgo por competencia — hasta {resolve.label(last)}",
+                f"Alumnos en riesgo por competencia: hasta {resolve.label(last)}",
                 ["Alumno", "Sección", "Competencias", "Detalle"],
                 [
                     [

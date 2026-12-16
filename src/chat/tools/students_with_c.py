@@ -90,7 +90,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     if period_note:
         result["aviso_periodo"] = period_note
     table = blocks.table(
-        f"Alumnos con C — {resolve.label(term)}",
+        f"Alumnos con C: {resolve.label(term)}",
         ["Alumno", "Sección", "C", "Áreas"],
         [
             [r["full_name"], r["section_name"], r["c_count"], ", ".join(r["subjects"])]

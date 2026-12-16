@@ -178,7 +178,7 @@ def _promotion_chart(
     ]
     unit = "por sección" if by_section else "por grado"
     return blocks.bars(
-        f"Proyección de promoción ({unit}) — {resolve.label(last)}",
+        f"Proyección de promoción ({unit}): {resolve.label(last)}",
         series,
         groups,
         f"Proyección con los niveles de {last['name']} (no es la situación oficial; se decide al "

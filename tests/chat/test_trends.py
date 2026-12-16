@@ -131,9 +131,12 @@ async def test_logro_trend_covers_all_three_periods_with_levels_and_emits_lineas
     assert len(out.blocks) == 1
     block = out.blocks[0]
     assert block["tipo"] == "lineas"
+    assert block["titulo"] == "Evolución de niveles de logro: B-I a B-III"
+    assert "—" not in block["titulo"]
+    assert "A+AD" not in block["titulo"]
     assert block["eje_x"] == ["B-I", "B-II", "B-III"]
     assert block["unidad"] == "%"
-    assert [s["tono"] for s in block["series"]] == ["ad", "c"]
+    assert [s["tono"] for s in block["series"]] == ["ad", "a", "b", "c"]
     assert all(len(s["valores"]) == 3 for s in block["series"])
     assert block["categorias"] == ["AD", "A", "B", "C"]
     assert len(block["por_periodo_niveles"]) == 3
@@ -168,9 +171,14 @@ async def test_logro_trend_grouped_by_area_preserves_null_gaps_and_respects_most
     )
     shown_block = shown_out.blocks[0]
     assert shown_block["tipo"] == "lineas"
-    assert len(shown_block["series"]) <= 6
-    assert set(shown_block["series_por_metrica"].keys()) == {"logro", "c"}
-    assert len(shown_block["grupos_niveles"]) == len(shown_block["series"])
+    assert shown_block["titulo"] == "Evolución de niveles de logro: B-I a B-III"
+    assert "—" not in shown_block["titulo"]
+    assert "A+AD" not in shown_block["titulo"]
+    # Idea A: evolution chart always plots the accumulated scope AD-C levels (no per-group sub-charts).
+    assert [s["tono"] for s in shown_block["series"]] == ["ad", "a", "b", "c"]
+    assert "grupos_niveles" not in shown_block
+    assert "series_por_metrica" not in shown_block
+    assert len(shown_block["por_periodo_niveles"]) == 3
     assert shown_block["categorias"] == ["AD", "A", "B", "C"]
     assert len(silent.candidate_blocks) == 1 and silent.blocks == []
 

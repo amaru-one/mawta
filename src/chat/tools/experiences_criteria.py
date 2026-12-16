@@ -240,7 +240,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         result["aviso_periodo"] = period_note
 
     table = blocks.table(
-        f"Experiencias y criterios — {period_label}",
+        f"Experiencias y criterios: {period_label}",
         ["Docente", "Sección", "Área", "Experiencia", "Estado", "Criterios", "Pendientes"],
         [
             [

@@ -71,6 +71,31 @@ def _week_label(monday: date, *, include_year: bool) -> str:
     return f"{base} {monday.year}" if include_year else base
 
 
+_LEVEL_LABELS = (
+    ("AD", "AD · Logro destacado", "ad"),
+    ("A", "A · Logro esperado", "a"),
+    ("B", "B · En proceso", "b"),
+    ("C", "C · En inicio", "c"),
+)
+
+
+def _level_series(per_period_levels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build the four official AD/A/B/C percentage series from accumulated per-period totals."""
+    out: list[dict[str, Any]] = []
+    for idx, (_code, label, tone) in enumerate(_LEVEL_LABELS):
+        out.append(
+            {
+                "etiqueta": label,
+                "valores": [
+                    (p["porcentajes"][idx] if idx < len(p.get("porcentajes") or []) else None)
+                    for p in per_period_levels
+                ],
+                "tono": tone,
+            }
+        )
+    return out
+
+
 def _span_delta(values: list[float | None]) -> float | None:
     present = [v for v in values if v is not None]
     if len(present) < 2:
@@ -204,18 +229,7 @@ async def _run_logro(
                     }
                 )
 
-        series = [
-            {
-                "etiqueta": "Logro esperado o destacado (A+AD)",
-                "valores": logro_vals,
-                "tono": "ad",
-            },
-            {
-                "etiqueta": "En inicio (C)",
-                "valores": c_vals,
-                "tono": "c",
-            },
-        ]
+        series = _level_series(per_period_levels)
         result: dict[str, Any] = {
             "indicador": "logro",
             "periodo_inicial": first_term["name"],
@@ -231,7 +245,7 @@ async def _run_logro(
         if missing_terms:
             result["periodos_sin_niveles"] = missing_terms
         chart = blocks.trend_lines(
-            f"Evolución de niveles de logro — {x_labels[0]} a {x_labels[-1]}",
+            f"Evolución de niveles de logro: {x_labels[0]} a {x_labels[-1]}",
             x_labels,
             series,
             (
@@ -245,7 +259,9 @@ async def _run_logro(
         )
         return outcome_with_blocks(result, args, chart)
 
-    # Grouped multi-period series (area, seccion, competencia)
+    # Grouped factual breakdown for the model (area, seccion, competencia).
+    # The visual evolution chart always renders the accumulated scope achievement levels (AD-C)
+    # by period so competencies worked only once in the year are never plotted as fake evolution.
     summaries = [await levels.summarize(conn, t, scope, agrupar_por) for t in with_levels]
     names: list[str] = []
     for summary in summaries:
@@ -264,31 +280,17 @@ async def _run_logro(
         )
 
     metric_key = "porcentaje_logro" if metrica == "logro" else "porcentaje_C"
-    metric_label = "% logro (A+AD)" if metrica == "logro" else "% En inicio (C)"
     group_rows: list[dict[str, Any]] = []
-    chart_series: list[dict[str, Any]] = []
-    logro_series: list[dict[str, Any]] = []
-    c_series: list[dict[str, Any]] = []
-    grupos_niveles: list[dict[str, Any]] = []
-    for idx, name in enumerate(names):
+    for name in names:
         vals: list[float | None] = []
-        logro_vals_g: list[float | None] = []
-        c_vals_g: list[float | None] = []
-        counts_per_period: list[list[int] | None] = []
         by_label: dict[str, float | None] = {}
         for x_lbl, summary in zip(x_labels, summaries, strict=True):
             g = summary.group(name)
             if g is not None and sum(g.counts) > 0:
                 pcts_g = levels.percentages(g.counts)
                 val = pcts_g[metric_key]
-                logro_vals_g.append(pcts_g["porcentaje_logro"])
-                c_vals_g.append(pcts_g["porcentaje_C"])
-                counts_per_period.append(list(g.counts))
             else:
                 val = None
-                logro_vals_g.append(None)
-                c_vals_g.append(None)
-                counts_per_period.append(None)
             vals.append(val)
             by_label[x_lbl] = val
         group_rows.append(
@@ -298,12 +300,6 @@ async def _run_logro(
                 "variacion_total_pp": _span_delta(vals),
             }
         )
-        if idx < MAX_CHART_SERIES:
-            tone = _SERIES_TONES[idx % len(_SERIES_TONES)]
-            chart_series.append({"etiqueta": name, "valores": vals, "tono": tone})
-            logro_series.append({"etiqueta": name, "valores": logro_vals_g, "tono": tone})
-            c_series.append({"etiqueta": name, "valores": c_vals_g, "tono": tone})
-            grupos_niveles.append({"etiqueta": name, "periodos": counts_per_period})
 
     per_period_levels_grouped: list[dict[str, Any]] = []
     for term, summary in zip(with_levels, summaries, strict=True):
@@ -329,12 +325,6 @@ async def _run_logro(
             }
         )
 
-    extra_note = (
-        f" El gráfico muestra las primeras {MAX_CHART_SERIES} de {len(names)} series; "
-        "filtra por área o sección para ver otras."
-        if len(names) > MAX_CHART_SERIES
-        else ""
-    )
     result = {
         "indicador": "logro",
         "metrica": metrica,
@@ -349,20 +339,17 @@ async def _run_logro(
     if missing_terms:
         result["periodos_sin_niveles"] = missing_terms
     chart = blocks.trend_lines(
-        f"Evolución de {metric_label} por {levels.GROUPING_LABEL[agrupar_por]} — "
-        f"{x_labels[0]} a {x_labels[-1]}",
+        f"Evolución de niveles de logro: {x_labels[0]} a {x_labels[-1]}",
         x_labels,
-        chart_series,
+        _level_series(per_period_levels_grouped),
         (
             f"{first_term['name']} a {last_term['name']} · {scope.describe()}. "
-            f"Serie por {levels.GROUPING_LABEL[agrupar_por]} ({metric_label})."
-            f"{extra_note}{missing_note}"
+            "Acumulado de niveles de logro del alcance por periodo (alumno × competencia); "
+            f"sin nivel no se cuenta.{missing_note}"
         ),
         unit="%",
         categorias=list(blocks.LEVELS),
         por_periodo_niveles=per_period_levels_grouped,
-        series_por_metrica={"logro": logro_series, "c": c_series},
-        grupos_niveles=grupos_niveles,
     )
     return outcome_with_blocks(result, args, chart)
 
@@ -528,7 +515,7 @@ async def _run_weekly_attendance(
         if period_note:
             result["aviso_periodo"] = period_note
         chart = blocks.trend_lines(
-            f"Evolución semanal de asistencia — {period_label}",
+            f"Evolución semanal de asistencia: {period_label}",
             x_labels,
             [{"etiqueta": "Asistencia (%)", "valores": vals, "tono": "accent"}],
             (
@@ -605,7 +592,7 @@ async def _run_weekly_attendance(
     if period_note:
         result["aviso_periodo"] = period_note
     chart = blocks.trend_lines(
-        f"Evolución semanal de asistencia por {levels.GROUPING_LABEL[agrupar_por]} — {period_label}",
+        f"Evolución semanal de asistencia por {levels.GROUPING_LABEL[agrupar_por]}: {period_label}",
         x_labels,
         chart_series,
         (

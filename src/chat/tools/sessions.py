@@ -187,7 +187,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         if period_note:
             result["aviso_periodo"] = period_note
         table = blocks.table(
-            f"Sesiones de clase — {period_label}",
+            f"Sesiones de clase: {period_label}",
             ["Fecha", "Docente", "Sección", "Área", "Estado", "Asistencia"],
             [
                 [
@@ -287,7 +287,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     if period_note:
         result["aviso_periodo"] = period_note
     table = blocks.table(
-        f"Sesiones y control de asistencia — {period_label}",
+        f"Sesiones y control de asistencia: {period_label}",
         ["Grupo", "Sesiones", "Asist. marcada", "Asist. pend.", "% Marcada", "Solo masivo"],
         [
             [

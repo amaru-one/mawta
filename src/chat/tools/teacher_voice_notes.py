@@ -190,7 +190,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
             **rows_for_model(detail_rows),
         }
         table = blocks.table(
-            f"Notas de voz — {alcance}",
+            f"Notas de voz: {alcance}",
             [
                 "Periodo",
                 "Fecha",
@@ -309,7 +309,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         **rows_for_model(summary_rows),
     }
     table = blocks.table(
-        f"Notas de voz por docente — {period_label}",
+        f"Notas de voz por docente: {period_label}",
         ["Docente", "Clases", "Notas", "Duración (min)", "Última nota"],
         [
             [

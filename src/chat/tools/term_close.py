@@ -294,7 +294,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         else ""
     )
     table = blocks.table(
-        f"Estado de cierre — {resolve.label(term)}",
+        f"Estado de cierre: {resolve.label(term)}",
         [
             "Grupo",
             "Sin niveles",

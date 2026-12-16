@@ -212,7 +212,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         "sin_actividad": "Sin actividad",
     }
     table = blocks.table(
-        f"Participación docente en Mawta — {alcance}",
+        f"Participación docente en Mawta: {alcance}",
         [
             "Docente",
             "Nivel",

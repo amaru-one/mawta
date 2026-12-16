@@ -362,7 +362,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         else "Sin registros de asistencia."
     )
     table = blocks.table(
-        f"Ficha integral — {student['full_name']} ({student['section_name']})",
+        f"Ficha integral: {student['full_name']} ({student['section_name']})",
         ["Área", "Último nivel", "Evidencias val.", "Sin entregar", "Notas voz", "Conclusiones"],
         area_table_rows,
         f"{student['grade_long']} · {att_txt} "

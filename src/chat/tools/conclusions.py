@@ -90,7 +90,7 @@ async def _for_student(
         **rows_for_model(model_rows),
     }
     table = blocks.table(
-        f"Conclusiones descriptivas — {student['full_name']}",
+        f"Conclusiones descriptivas: {student['full_name']}",
         ["Periodo", "Área", "Competencia", "Estado", "Conclusión"],
         [
             [
@@ -247,7 +247,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     if period_note:
         result["aviso_periodo"] = period_note
     table = blocks.table(
-        f"Estado de conclusiones — {resolve.label(term)}",
+        f"Estado de conclusiones: {resolve.label(term)}",
         ["Grupo", "Obligatorias", "Completadas", "Pendientes", "% Avance", "Borradores"],
         [
             [

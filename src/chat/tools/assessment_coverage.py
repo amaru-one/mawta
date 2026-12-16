@@ -156,7 +156,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         "grupos": groups,
     }
     table = blocks.table(
-        f"Cobertura de evaluaciones — {resolve.label(term)}",
+        f"Cobertura de evaluaciones: {resolve.label(term)}",
         ["Grupo", "Clases", "Con evidencias", "Sin evidencias", "Evidencias", "Valoraciones"],
         [
             [

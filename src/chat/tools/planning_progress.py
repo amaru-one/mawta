@@ -145,7 +145,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         "grupos": groups,
     }
     table = blocks.table(
-        f"Avance de planificación — {resolve.label(term)}",
+        f"Avance de planificación: {resolve.label(term)}",
         ["Grupo", "Clases", "Planificadas", "Borrador", "Sin plan", "% Plan", "Evidencias"],
         [
             [

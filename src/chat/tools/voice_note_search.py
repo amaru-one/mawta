@@ -318,7 +318,7 @@ async def run_with_deps(conn: AsyncConnection, args: Args, deps: ToolDeps) -> To
     if avisos:
         result["avisos"] = avisos
     table = blocks.table(
-        f"Notas de voz — {consulta or alcance}",
+        f"Notas de voz: {consulta or alcance}",
         ["Periodo", "Fecha", "Docente", "Alumno", "Sección", "Área", "Transcripción"],
         [
             [
