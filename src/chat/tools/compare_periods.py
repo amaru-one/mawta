@@ -174,18 +174,32 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
         result["periodos_sin_niveles"] = missing_terms
 
     a, b = resolve.label(first), resolve.label(second)
-    title = (
-        f"Comparación {a} → {b}: {names[0]}"
-        if len(names) == 1
-        else f"Comparación {a} → {b} por {levels.GROUPING_LABEL[agrupar_por]}"
+    # When comparing by competency and no competency appears in both periods, plot the accumulated
+    # scope so the chart actually compares both periods side by side.
+    no_overlapping_competencies = (
+        agrupar_por == "competencia"
+        and bool(before.groups)
+        and bool(after.groups)
+        and len(only_one) == len(names)
     )
+    if no_overlapping_competencies:
+        scope_label = scope.area["subject_name"] if scope.area else scope.describe()
+        title = f"Comparación {a} → {b}: {scope_label}"
+        chart_groups = [_delta_group(scope_label, total_before, total_after)]
+    else:
+        title = (
+            f"Comparación {a} → {b}: {names[0]}"
+            if len(names) == 1
+            else f"Comparación {a} → {b} por {levels.GROUPING_LABEL[agrupar_por]}"
+        )
+        chart_groups = [_delta_group(n, before.group(n), after.group(n)) for n in names]
 
     chart = (
         blocks.delta_bars(
             title,
             a,
             b,
-            [_delta_group(n, before.group(n), after.group(n)) for n in names],
+            chart_groups,
             _delta_group("Total", total_before, total_after),
             f"{first['name']} → {second['name']} · {scope.describe()}. Porcentajes sobre los "
             "niveles de cada periodo (alumno × competencia); variación en puntos porcentuales. "
