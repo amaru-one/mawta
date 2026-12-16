@@ -124,7 +124,9 @@ async def test_logro_trend_covers_all_three_periods_with_levels_and_emits_lineas
     assert res["periodo_inicial"] == "Bimestre I"
     assert res["periodo_final"] == "Bimestre III"
     assert [p["etiqueta"] for p in res["por_periodo"]] == ["B-I", "B-II", "B-III"]
-    assert "porcentaje_logro" in res["variacion_total"]
+    assert "porcentaje_logro" not in res["por_periodo"][0]
+    assert set(res["variacion_total"].keys()) >= {"var_AD_pp", "var_A_pp", "var_B_pp", "var_C_pp"}
+    assert "que_muestra_el_grafico" in res
     assert len(res["variaciones_por_tramo"]) == 2
     assert res["bloque_mostrado"] is True
 
@@ -181,6 +183,18 @@ async def test_logro_trend_grouped_by_area_preserves_null_gaps_and_respects_most
     assert len(shown_block["por_periodo_niveles"]) == 3
     assert shown_block["categorias"] == ["AD", "A", "B", "C"]
     assert len(silent.candidate_blocks) == 1 and silent.blocks == []
+
+    # Requesting agrupar_por="competencia" redirects cleanly to accumulated AD/A/B/C totals.
+    by_comp = await _call(
+        trends_db.app_url,
+        {"indicador": "logro", "agrupar_por": "competencia"},
+        show=True,
+    )
+    assert by_comp.result["agrupado_por"] == "total"
+    assert "nota_agrupacion" in by_comp.result
+    assert "por_periodo" in by_comp.result
+    assert "porcentaje_logro" not in by_comp.result["por_periodo"][0]
+    assert by_comp.blocks[0]["titulo"] == "Evolución de niveles de logro: B-I a B-III"
 
 
 async def test_weekly_attendance_trend_groups_by_iso_week_and_computes_exact_rates(

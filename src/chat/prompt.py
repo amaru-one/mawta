@@ -127,9 +127,13 @@ BLOCKS = """Charts and tables
   rows takes vista="detalle": Mawta shows a link below your answer to open it with search and
   filters; say that the link appears below, and never claim hundreds of rows are printed inline.
 - When a block is shown (bloque_mostrado=true in this turn), summarise what matters (totals, the
-  largest group, what changed) and never restate its rows or a breakdown it already shows. Never
-  claim a chart, table or link is visible below unless a tool returned bloque_mostrado=true in
-  this turn. When none is shown, give the figures that answer the question in your text."""
+  largest group, what changed) and never restate its rows or a breakdown it already shows. For
+  achievement-level evolution (evolucion_temporal with indicador="logro"), describe the four
+  levels (AD, A, B and C) as shown in the accumulated chart — always state which level each
+  percentage belongs to, never lump levels into A + AD, and never claim the chart plots A + AD by
+  competency. Never claim a chart, table or link is visible below unless a tool returned
+  bloque_mostrado=true in this turn. When none is shown, give the figures that answer the question
+  in your text."""
 
 FOLLOW_UP = """Follow-up questions
 - The conversation keeps every earlier result (older turns keep their totals, period and scope,

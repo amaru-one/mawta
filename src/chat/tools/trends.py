@@ -43,11 +43,12 @@ _MONTHS_SHORT = (
 _SERIES_TONES = ("accent", "ad", "b", "c", "a", "muted")
 
 RULE_LOGRO = (
-    "Muestra la evolución de los niveles de logro vigentes a lo largo de todos los periodos con "
-    "niveles registrados del año activo, en el mismo alcance. porcentaje_logro = A + AD; "
-    "porcentaje_C = C, sobre los niveles registrados de cada periodo (alumno × competencia). "
-    "Las variaciones están en puntos porcentuales (último − primero). Sin nivel no se cuenta y "
-    "nunca es C."
+    "Muestra la evolución acumulada de los cuatro niveles de logro vigentes (AD, A, B y C) a lo "
+    "largo de todos los periodos con niveles registrados del año activo, en el mismo alcance. "
+    "Los porcentajes de AD, A, B y C se calculan sobre los niveles registrados de cada periodo "
+    "(alumno × competencia); las variaciones están en puntos porcentuales (último − primero). "
+    "Describe cada porcentaje nombrando siempre su nivel (AD, A, B o C), sin agrupar en A + AD. "
+    "Sin nivel no se cuenta y nunca es C."
 )
 
 RULE_ATTENDANCE = (
@@ -140,13 +141,14 @@ async def _run_logro(
     missing_terms = resolve.open_terms_without_levels(all_terms)
     missing_note = resolve.periods_without_levels_note(missing_terms)
 
-    if agrupar_por == "total":
+    # Idea A: competency-level evolution collapses to accumulated scope AD/A/B/C levels so
+    # competencies evaluated in only one term are never misread as evolution or unlabelled A+AD %.
+    redirected_competencia = agrupar_por == "competencia"
+    if agrupar_por in ("total", "competencia"):
         inner_group = levels.default_grouping(scope)
         summaries = [await levels.summarize(conn, t, scope, inner_group) for t in with_levels]
         per_period: list[dict[str, Any]] = []
         per_period_levels: list[dict[str, Any]] = []
-        logro_vals: list[float | None] = []
-        c_vals: list[float | None] = []
         for term, summary in zip(with_levels, summaries, strict=True):
             total = summary.total()
             count_total = sum(total.counts)
@@ -157,17 +159,10 @@ async def _run_logro(
                     "etiqueta": resolve.label(term),
                     **dict(zip(blocks.LEVELS, total.counts, strict=True)),
                     "total_niveles": count_total,
-                    **(
-                        pcts
-                        if count_total
-                        else {
-                            "porcentaje_AD": None,
-                            "porcentaje_A": None,
-                            "porcentaje_B": None,
-                            "porcentaje_C": None,
-                            "porcentaje_logro": None,
-                        }
-                    ),
+                    "porcentaje_AD": pcts["porcentaje_AD"] if count_total else None,
+                    "porcentaje_A": pcts["porcentaje_A"] if count_total else None,
+                    "porcentaje_B": pcts["porcentaje_B"] if count_total else None,
+                    "porcentaje_C": pcts["porcentaje_C"] if count_total else None,
                     "alumnos_evaluados": total.students,
                     "alumnos_con_C": total.students_with_c,
                 }
@@ -190,8 +185,6 @@ async def _run_logro(
                     "total_niveles": count_total,
                 }
             )
-            logro_vals.append(pcts["porcentaje_logro"] if count_total else None)
-            c_vals.append(pcts["porcentaje_C"] if count_total else None)
 
         non_empty = [p for p in per_period if p["total_niveles"] > 0]
         if not non_empty:
@@ -209,8 +202,10 @@ async def _run_logro(
         if len(non_empty) >= 2:
             p0, p1 = non_empty[0], non_empty[-1]
             span_variation = {
-                "porcentaje_logro": round(p1["porcentaje_logro"] - p0["porcentaje_logro"], 1),
-                "porcentaje_C": round(p1["porcentaje_C"] - p0["porcentaje_C"], 1),
+                "var_AD_pp": round(p1["porcentaje_AD"] - p0["porcentaje_AD"], 1),
+                "var_A_pp": round(p1["porcentaje_A"] - p0["porcentaje_A"], 1),
+                "var_B_pp": round(p1["porcentaje_B"] - p0["porcentaje_B"], 1),
+                "var_C_pp": round(p1["porcentaje_C"] - p0["porcentaje_C"], 1),
                 "alumnos_con_C": p1["alumnos_con_C"] - p0["alumnos_con_C"],
                 "alumnos_evaluados": p1["alumnos_evaluados"] - p0["alumnos_evaluados"],
             }
@@ -221,10 +216,10 @@ async def _run_logro(
                 step_variations.append(
                     {
                         "tramo": f"{prev['etiqueta']} → {curr['etiqueta']}",
-                        "var_logro_pp": round(
-                            curr["porcentaje_logro"] - prev["porcentaje_logro"], 1
-                        ),
-                        "var_c_pp": round(curr["porcentaje_C"] - prev["porcentaje_C"], 1),
+                        "var_AD_pp": round(curr["porcentaje_AD"] - prev["porcentaje_AD"], 1),
+                        "var_A_pp": round(curr["porcentaje_A"] - prev["porcentaje_A"], 1),
+                        "var_B_pp": round(curr["porcentaje_B"] - prev["porcentaje_B"], 1),
+                        "var_C_pp": round(curr["porcentaje_C"] - prev["porcentaje_C"], 1),
                         "var_alumnos_con_C": curr["alumnos_con_C"] - prev["alumnos_con_C"],
                     }
                 )
@@ -237,11 +232,20 @@ async def _run_logro(
             "periodos": [t["name"] for t in with_levels],
             "alcance": scope.describe(),
             "agrupado_por": "total",
+            "que_muestra_el_grafico": (
+                "Distribución acumulada de los cuatro niveles de logro (AD, A, B y C) por periodo "
+                "en este alcance."
+            ),
             "regla": RULE_LOGRO,
             "por_periodo": per_period,
             "variacion_total": span_variation,
             "variaciones_por_tramo": step_variations,
         }
+        if redirected_competencia:
+            result["nota_agrupacion"] = (
+                "La evolución muestra el acumulado de los cuatro niveles (AD, A, B y C) del "
+                "alcance por periodo en lugar de competencias individuales."
+            )
         if missing_terms:
             result["periodos_sin_niveles"] = missing_terms
         chart = blocks.trend_lines(
@@ -250,7 +254,7 @@ async def _run_logro(
             series,
             (
                 f"{first_term['name']} a {last_term['name']} · {scope.describe()}. "
-                "Porcentajes sobre los niveles registrados de cada periodo (alumno × competencia); "
+                "Acumulado de niveles de logro del alcance por periodo (alumno × competencia); "
                 f"sin nivel no se cuenta.{missing_note}"
             ),
             unit="%",
@@ -301,11 +305,24 @@ async def _run_logro(
             }
         )
 
+    per_period_grouped: list[dict[str, Any]] = []
     per_period_levels_grouped: list[dict[str, Any]] = []
     for term, summary in zip(with_levels, summaries, strict=True):
         total_g = summary.total()
         count_total_g = sum(total_g.counts)
         pcts_tot = levels.percentages(total_g.counts) if count_total_g else {}
+        per_period_grouped.append(
+            {
+                "periodo": term["name"],
+                "etiqueta": resolve.label(term),
+                **dict(zip(blocks.LEVELS, total_g.counts, strict=True)),
+                "total_niveles": count_total_g,
+                "porcentaje_AD": pcts_tot["porcentaje_AD"] if count_total_g else None,
+                "porcentaje_A": pcts_tot["porcentaje_A"] if count_total_g else None,
+                "porcentaje_B": pcts_tot["porcentaje_B"] if count_total_g else None,
+                "porcentaje_C": pcts_tot["porcentaje_C"] if count_total_g else None,
+            }
+        )
         per_period_levels_grouped.append(
             {
                 "etiqueta": resolve.label(term),
@@ -333,6 +350,11 @@ async def _run_logro(
         "periodos": [t["name"] for t in with_levels],
         "alcance": scope.describe(),
         "agrupado_por": agrupar_por,
+        "que_muestra_el_grafico": (
+            "Distribución acumulada de los cuatro niveles de logro (AD, A, B y C) por periodo "
+            "en este alcance."
+        ),
+        "por_periodo": per_period_grouped,
         "regla": RULE_LOGRO,
         **rows_for_model(group_rows),
     }
@@ -621,24 +643,24 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
 TOOL = Tool(
     name="evolucion_temporal",
     description=(
-        "Builds temporal trend series rendered as a line chart (`lineas`): either achievement-level "
-        "evolution across every period with levels in the active year (indicador='logro': % A+AD "
-        "and % C across B-I → B-II → B-III → B-IV, overall or grouped by area, seccion or "
-        "competencia) or weekly ISO attendance evolution (indicador='asistencia_semanal': weekly "
-        "attendance % across a period, date range or active year, overall or by seccion/area). "
+        "Builds temporal trend data and its visual chart (`lineas`): either accumulated "
+        "achievement-level evolution across every period with levels in the active year "
+        "(indicador='logro': the four official levels AD, A, B and C across periods for the "
+        "requested scope; always leave agrupar_por='total' for achievement-level evolution) or "
+        "weekly ISO attendance evolution (indicador='asistencia_semanal': weekly attendance % "
+        "across a period, date range or active year, overall or by seccion/area). "
         "Use it for multi-period trajectories, trends over the year, or weekly attendance curves; "
-        "for a direct two-period delta comparison use comparar_periodos."
+        "for a direct two-period comparison use comparar_periodos."
     ),
     status="Calculando evolución temporal…",
     params={
         "indicador": Param(
-            'What trend to chart: "logro" (multi-period % A+AD and % C across periods with '
-            'levels, default) or "asistencia_semanal" (weekly attendance rate).',
+            'What trend to chart: "logro" (multi-period accumulated AD, A, B and C distribution '
+            'across periods with levels, default) or "asistencia_semanal" (weekly attendance rate).',
             enum=INDICATORS,
         ),
         "metrica": Param(
-            'Only when indicador="logro" and agrupar_por is not "total": "logro" (% A+AD, '
-            'default) or "c" (% C).',
+            'Only when indicador="logro" and agrupar_por is "area" or "seccion": "logro" or "c".',
             enum=METRICS,
         ),
         "periodo": Param(
@@ -651,15 +673,15 @@ TOOL = Tool(
         "seccion": Param(resolve.SECCION_HINT),
         "area": Param(resolve.AREA_HINT),
         "agrupar_por": Param(
-            'One series overall ("total", default) or separate lines by "area", "seccion" or '
-            '"competencia" (competencia only for indicador="logro").',
+            'Default "total" (always use "total" for achievement-level evolution). '
+            '"area" or "seccion" only when explicitly comparing weekly attendance by group.',
             enum=GROUPINGS,
         ),
         "mostrar_bloque": MOSTRAR_BLOQUE,
     },
     run=run,
     topic=(
-        "evolución temporal en serie de líneas: niveles de logro (% A+AD y % C) a lo largo de "
-        "todos los periodos del año y asistencia semanal"
+        "evolución temporal: distribución acumulada de niveles de logro (AD, A, B y C) a lo largo "
+        "de los periodos del año y asistencia semanal"
     ),
 )
