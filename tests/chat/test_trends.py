@@ -160,11 +160,12 @@ async def test_logro_trend_grouped_by_area_preserves_null_gaps_and_respects_most
     assert silent.blocks == []
     assert silent.result["bloque_mostrado"] is False
     assert silent.result["metrica"] == "c"
-    by_area = {row["grupo"]: row["valores_por_periodo"] for row in silent.result["filas"]}
+    by_area = {row["grupo"]: row["niveles_por_periodo"] for row in silent.result["filas"]}
     assert "Matemática" in by_area
     # Areas introduced only in B-III have None in B-I and B-II, never 0.
     assert by_area["Comunicación"]["B-I"] is None
     assert by_area["Comunicación"]["B-III"] is not None
+    assert "porcentaje_logro" not in by_area["Comunicación"]["B-III"]
 
     shown_out = await _call(
         trends_db.app_url,

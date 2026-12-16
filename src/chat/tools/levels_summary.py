@@ -19,8 +19,9 @@ from chat.tools.base import (
 RULE = (
     "Nivel de logro = la afirmación vigente del docente por alumno, competencia y periodo. Los "
     "totales cuentan niveles (alumno × competencia), no alumnos: los alumnos van aparte. Los "
-    "porcentajes son sobre los niveles registrados; porcentaje_logro = A + AD. Una competencia "
-    "sin nivel en el periodo no se cuenta, y nunca es C."
+    "porcentajes son sobre los niveles registrados para cada nivel oficial (AD, A, B y C) por "
+    "separado; nunca agrupes niveles en A + AD. Una competencia sin nivel en el periodo no se "
+    "cuenta, y nunca es C."
 )
 
 
@@ -103,8 +104,8 @@ TOOL = Tool(
     description=(
         "Counts achievement levels (one per student and competency: AD, A, B or C) in one "
         "period, grouped by área, by competency (of one área, or all) or by section. For every "
-        "group and for the total it gives the counts, the percentage of each level "
-        "(porcentaje_AD, porcentaje_A, porcentaje_B, porcentaje_C) and porcentaje_logro (A + AD), "
+        "group and for the total it gives the counts and the percentage of each official level "
+        "(porcentaje_AD, porcentaje_A, porcentaje_B, porcentaje_C), "
         "plus how many students that is: alumnos (evaluated) and alumnos_con_C. Level counts are "
         "not students (168 levels in Matemática are 56 students × 3 competencies): copy both as "
         'the tool gives them. A competency with no level is "sin nivel", never C, and the result '

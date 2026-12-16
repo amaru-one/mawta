@@ -15,8 +15,7 @@ Streamed events:
                                                (AD, A, B, C), drawn at 100 %; optional total
                                                carries the scope-wide [AD, A, B, C] partition
     barras_variacion {"titulo", "periodo_inicial", "periodo_final", "categorias"?, "grupos", "total", "nota"}
-                                               percentage-point deltas between two periods
-                                               (A+AD and C) with optional full [AD, A, B, C]
+                                               period comparison with full [AD, A, B, C]
                                                counts per period and full table fallback
     matriz   {"titulo", "columnas", "filas": [{"grupo", "etiqueta", "celdas"}], "nota"}
                                                rows grouped under a heading × columns; a

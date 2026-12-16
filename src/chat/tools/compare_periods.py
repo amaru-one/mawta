@@ -19,10 +19,11 @@ from chat.tools.base import (
 
 RULE = (
     "Compara los niveles de logro vigentes registrados en cada periodo, en el mismo alcance. Los "
-    "porcentajes son sobre los niveles de cada periodo (alumno × competencia); porcentaje_logro "
-    "= A + AD. variacion = periodo final − periodo inicial: en puntos porcentuales para los "
-    "porcentajes y en alumnos para los conteos de alumnos. La matrícula y las competencias "
-    "trabajadas pueden cambiar de un periodo a otro. Sin nivel no se cuenta y nunca es C."
+    "porcentajes son sobre los niveles de cada periodo (alumno × competencia) para cada nivel "
+    "oficial (AD, A, B y C) por separado; nunca agrupes niveles en A + AD. variacion = periodo "
+    "final − periodo inicial: en puntos porcentuales para los porcentajes y en alumnos para los "
+    "conteos de alumnos. La matrícula y las competencias trabajadas pueden cambiar de un periodo "
+    "a otro. Sin nivel no se cuenta y nunca es C."
 )
 
 
@@ -57,9 +58,9 @@ def _delta_group(
     change = variation(before, after) if before and after else {}
     return {
         "etiqueta": name,
-        "logro_inicial": pb.get("porcentaje_logro"),
-        "logro_final": pa.get("porcentaje_logro"),
-        "var_logro": change.get("porcentaje_logro") if change else None,
+        "logro_inicial": None,
+        "logro_final": None,
+        "var_logro": None,
         "c_inicial": pb.get("porcentaje_C"),
         "c_final": pa.get("porcentaje_C"),
         "var_c": change.get("porcentaje_C") if change else None,
@@ -203,7 +204,7 @@ TOOL = Tool(
         "Compares the achievement levels of two periods in the same scope (the whole school, a "
         "grade, a section and/or an área), grouped by área, competency or section. For each "
         "group and for the total it gives both periods (counts, porcentaje_AD/A/B/C, "
-        "porcentaje_logro = A + AD, alumnos, alumnos_con_C) and their variacion (final − "
+        "alumnos, alumnos_con_C) and their variacion (final − "
         "initial): in percentage points for the percentages, in students for alumnos_con_C and "
         "alumnos_evaluados. Copy the variations as given; never subtract figures yourself. "
         "Defaults to the last two periods with levels; with one period named, compares it with "

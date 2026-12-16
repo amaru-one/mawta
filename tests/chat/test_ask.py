@@ -274,6 +274,51 @@ async def test_duplicate_identical_blocks_in_one_turn_are_emitted_once(
     assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto", "barras_apiladas"]
 
 
+async def test_visual_request_skips_prose_only_answer_and_nudges_a_tool_call(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(
+        # Turn 0: model skips calling any tool and promises a chart in prose.
+        text_turn("Aquí tienes el gráfico de los niveles de logro de Matemática."),
+        # Retry turn: model calls resumen_de_niveles after the system nudge.
+        tool_turn(
+            "call_1",
+            '{"area": "Matemática", "agrupar_por": "area", "mostrar_bloque": true}',
+            name="resumen_de_niveles",
+        ),
+        text_turn("En el Bimestre III, Matemática muestra su distribución abajo."),
+    )
+
+    events = await ask(
+        client,
+        me,
+        thread["id"],
+        "Muéstrame en gráfico el total de niveles de logro de Matemática agrupado por área",
+    )
+
+    assert [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")] == [
+        "barras_apiladas"
+    ]
+    assert len(fake_llm.calls) == 3
+    messages = (await client.get(f"/threads/{thread['id']}/messages", headers=me)).json()
+    assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto", "barras_apiladas"]
+
+
+async def test_visual_request_still_allows_a_clarifying_question_without_retrying(
+    client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
+):
+    me = await session(ANA)
+    thread = (await client.post("/threads", headers=me)).json()
+    fake_llm.script(text_turn("¿De qué sección quieres ver el gráfico?"))
+
+    events = await ask(client, me, thread["id"], "Muéstrame el gráfico de la sección")
+
+    assert [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")] == []
+    assert len(fake_llm.calls) == 1
+
+
 async def test_a_question_to_clarify_reaches_the_model_without_a_block(
     client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
 ):

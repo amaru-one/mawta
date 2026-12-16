@@ -223,8 +223,8 @@ async def test_summary_gives_the_percentage_of_every_level_per_group_and_in_tota
         "porcentaje_A": 38.7,
         "porcentaje_B": 32.3,
         "porcentaje_C": 29.0,
-        "porcentaje_logro": 38.7,
     }
+    assert "porcentaje_logro" not in out.result["porcentajes_totales"]
     mat = next(g for g in out.result["grupos"] if g["grupo"] == "Matemática")
     # Matemática: AD 0, A 8, B 4, C 6 of 18.
     assert {k: mat[k] for k in mat if k.startswith("porcentaje")} == {
@@ -232,21 +232,20 @@ async def test_summary_gives_the_percentage_of_every_level_per_group_and_in_tota
         "porcentaje_A": 44.4,
         "porcentaje_B": 22.2,
         "porcentaje_C": 33.3,
-        "porcentaje_logro": 44.4,
     }
     for g in out.result["grupos"]:
         assert g == {**g, **percentages([g["AD"], g["A"], g["B"], g["C"]])}, g["grupo"]
 
 
-def test_percentages_have_one_decimal_and_logro_is_a_plus_ad():
+def test_percentages_have_one_decimal_for_each_official_level():
     assert percentages([1, 2, 3, 0]) == {
         "porcentaje_AD": 16.7,
         "porcentaje_A": 33.3,
         "porcentaje_B": 50.0,
         "porcentaje_C": 0.0,
-        "porcentaje_logro": 50.0,
     }
-    assert percentages([0, 0, 0, 0])["porcentaje_logro"] == 0.0
+    assert "porcentaje_logro" not in percentages([1, 2, 3, 0])
+    assert percentages([0, 0, 0, 0])["porcentaje_A"] == 0.0
 
 
 def test_completion_never_rounds_to_complete_or_to_nothing():
@@ -343,10 +342,10 @@ def test_a_variation_is_the_difference_of_the_stated_figures():
         "porcentaje_A": 0.0,
         "porcentaje_B": -16.7,
         "porcentaje_C": 33.3,
-        "porcentaje_logro": -16.7,
         "alumnos_con_C": 1,
         "alumnos_evaluados": -3,
     }
+    assert "porcentaje_logro" not in variation(before, after)
 
 
 async def test_comparing_defaults_to_the_last_two_periods_with_levels(chat_url: str):
@@ -368,11 +367,11 @@ async def test_comparing_defaults_to_the_last_two_periods_with_levels(chat_url: 
         "porcentaje_A",
         "porcentaje_B",
         "porcentaje_C",
-        "porcentaje_logro",
     ):
         assert totals["variacion"][key] == round(
             after.result["porcentajes_totales"][key] - before.result["porcentajes_totales"][key], 1
         ), key
+    assert "porcentaje_logro" not in totals["variacion"]
     assert totals["variacion"]["alumnos_con_C"] == (
         after.result["alumnos_con_C"] - before.result["alumnos_con_C"]
     )
@@ -383,9 +382,7 @@ async def test_comparing_defaults_to_the_last_two_periods_with_levels(chat_url: 
         if g["grupo"] in groups_after and g["grupo"] in groups_before:
             a, b = groups_after[g["grupo"]], groups_before[g["grupo"]]
             assert g["final"]["C"] == a["C"] and g["inicial"]["C"] == b["C"]
-            assert g["variacion"]["porcentaje_logro"] == round(
-                a["porcentaje_logro"] - b["porcentaje_logro"], 1
-            )
+            assert g["variacion"]["porcentaje_A"] == round(a["porcentaje_A"] - b["porcentaje_A"], 1)
             assert g["variacion"]["alumnos_con_C"] == a["alumnos_con_C"] - b["alumnos_con_C"]
         else:
             assert "variacion" not in g and g["grupo"] in out.result["solo_en_un_periodo"]
@@ -441,9 +438,9 @@ async def test_the_comparison_delta_bars_block_has_every_group_and_a_total(chat_
     assert [g["etiqueta"] for g in block["grupos"]] == [g["grupo"] for g in out.result["grupos"]]
     total = out.result["totales"]
     assert block["total"]["etiqueta"] == "Total"
-    assert block["total"]["logro_inicial"] == total["inicial"]["porcentaje_logro"]
-    assert block["total"]["logro_final"] == total["final"]["porcentaje_logro"]
-    assert block["total"]["var_logro"] == total["variacion"]["porcentaje_logro"]
+    assert block["total"]["logro_inicial"] is None
+    assert block["total"]["logro_final"] is None
+    assert block["total"]["var_logro"] is None
     assert block["total"]["var_c"] == total["variacion"]["porcentaje_C"]
     assert block["categorias"] == ["AD", "A", "B", "C"]
     assert len(block["total"]["niveles_inicial"]) == 4

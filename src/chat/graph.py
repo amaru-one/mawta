@@ -118,6 +118,12 @@ CUT_OFF = "La respuesta quedó incompleta. Intenta preguntarlo de forma más bre
 WRITING = "Redactando la respuesta…"
 
 REVIEWING = "Revisando la respuesta…"
+VISUAL_TOOL_RETRY = (
+    "[Sistema] El director pidió explícitamente ver un gráfico o tabla, pero no llamaste a "
+    "ninguna herramienta de datos en este turno. Reutilizar cifras de mensajes anteriores no "
+    "dibuja ningún bloque en la pantalla. Llama ahora a la herramienta de datos correspondiente "
+    "con mostrar_bloque=true."
+)
 
 # What starts the repair instruction the model reads after its draft. It goes as a user message
 # (Qwen's chat templates reject a system message after the first one), so it says it is not the
@@ -472,8 +478,46 @@ def build_graph(
         # Sanitize first, so the compaction counts only real turns.
         history = compact_messages(sanitize_messages(state["messages"]))
         system = system_prompt(state, configurable)
-        turn = await llm.respond(system, history, scoped_tools(state.get("tool_names")), guard.feed)
+        available_tools = scoped_tools(state.get("tool_names"))
+        turn = await llm.respond(system, history, available_tools, guard.feed)
         turn = guard.finish(turn)
+        calls_used = 1
+        held_text = "".join(held)
+        question = _last_question(state["messages"])
+        # If the director explicitly asked for a chart/table and the model answered on turn 0
+        # without calling any tool (e.g. recycling numbers from earlier turns), nudge once so
+        # it invokes a data tool with mostrar_bloque=true. Clarifying questions without a chart
+        # promise pass through untouched.
+        if (
+            state["model_calls"] == 0
+            and state["model_calls"] + 1 < max_model_calls
+            and bool(available_tools)
+            and not has_tool_calls(turn.message)
+            and turn.stop_reason not in NOT_VERIFIED
+            and not is_empty_answer(turn.message)
+            and director_requested_visual(question)
+            and (promises_visual_block(held_text) is not None or "?" not in held_text)
+        ):
+            _trace(configurable).model_turn(turn)
+            writer(
+                {
+                    "kind": "usage",
+                    "model": turn.model,
+                    "input_tokens": turn.input_tokens,
+                    "output_tokens": turn.output_tokens,
+                }
+            )
+            held = []
+            guard = ScopeTextGuard(held.append)
+            retry_history = [
+                *history,
+                turn.message,
+                {"role": "user", "content": VISUAL_TOOL_RETRY},
+            ]
+            turn = await llm.respond(system, retry_history, available_tools, guard.feed)
+            turn = guard.finish(turn)
+            held_text = "".join(held)
+            calls_used += 1
         # With the verifier, a final answer is released into `released` instead of the stream:
         # the verifier emits it once it passes. A cut or refused turn is never held, so its text
         # still goes out before its error.
@@ -481,9 +525,7 @@ def build_graph(
         defer = verify and turn.stop_reason not in NOT_VERIFIED
         emitted = state.get("emitted_blocks") or 0
         rescued_now: dict[str, Any] | None = None
-        held_text = "".join(held)
         if not defer and not has_tool_calls(turn.message) and turn.stop_reason not in NOT_VERIFIED:
-            question = _last_question(state["messages"])
             if emitted == 0:
                 rescued_now = _select_rescued_block(
                     question,
@@ -517,12 +559,12 @@ def build_graph(
             # An empty stream is a failure, not an answer: the director gets the error and
             # «Reintentar», the bank marks it parcial, and the history keeps no empty message.
             writer({"kind": "error", "codigo": "respuesta_vacia", "mensaje": EMPTY_ANSWER})
-            return {"model_calls": state["model_calls"] + 1, "stop_reason": "vacia"}
+            return {"model_calls": state["model_calls"] + calls_used, "stop_reason": "vacia"}
         if defer and not has_tool_calls(turn.message):
             # The final draft waits for the verifier; the history gets it only from there.
             return {
                 "pending_answer": PendingAnswer(turn.message, "".join(released), turn.stop_reason),
-                "model_calls": state["model_calls"] + 1,
+                "model_calls": state["model_calls"] + calls_used,
                 "stop_reason": turn.stop_reason,
             }
         if turn.stop_reason == "content_filter":
@@ -540,7 +582,7 @@ def build_graph(
             emitted = 1
         return {
             "messages": [turn.message],
-            "model_calls": state["model_calls"] + 1,
+            "model_calls": state["model_calls"] + calls_used,
             "stop_reason": turn.stop_reason,
             "emitted_blocks": emitted,
         }

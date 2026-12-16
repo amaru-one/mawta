@@ -1,4 +1,4 @@
-"""evolucion_temporal: multi-period achievement-level evolution (A+AD and C across all periods
+"""evolucion_temporal: multi-period achievement-level evolution (AD, A, B and C across all periods
 with levels) and weekly ISO attendance evolution, rendered as a protocol v1 `lineas` block."""
 
 from datetime import date, timedelta
@@ -283,27 +283,21 @@ async def _run_logro(
             }
         )
 
-    metric_key = "porcentaje_logro" if metrica == "logro" else "porcentaje_C"
     group_rows: list[dict[str, Any]] = []
     for name in names:
-        vals: list[float | None] = []
-        by_label: dict[str, float | None] = {}
+        by_label: dict[str, dict[str, Any] | None] = {}
         for x_lbl, summary in zip(x_labels, summaries, strict=True):
             g = summary.group(name)
             if g is not None and sum(g.counts) > 0:
                 pcts_g = levels.percentages(g.counts)
-                val = pcts_g[metric_key]
+                by_label[x_lbl] = {
+                    **dict(zip(blocks.LEVELS, g.counts, strict=True)),
+                    "total_niveles": sum(g.counts),
+                    **pcts_g,
+                }
             else:
-                val = None
-            vals.append(val)
-            by_label[x_lbl] = val
-        group_rows.append(
-            {
-                "grupo": name,
-                "valores_por_periodo": by_label,
-                "variacion_total_pp": _span_delta(vals),
-            }
-        )
+                by_label[x_lbl] = None
+        group_rows.append({"grupo": name, "niveles_por_periodo": by_label})
 
     per_period_grouped: list[dict[str, Any]] = []
     per_period_levels_grouped: list[dict[str, Any]] = []

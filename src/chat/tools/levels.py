@@ -23,7 +23,7 @@ GROUPINGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 GROUPING_NAMES = tuple(GROUPINGS)
 GROUPING_LABEL = {"area": "área", "competencia": "competencia", "seccion": "sección"}
-PERCENTAGES = ("porcentaje_AD", "porcentaje_A", "porcentaje_B", "porcentaje_C", "porcentaje_logro")
+PERCENTAGES = ("porcentaje_AD", "porcentaje_A", "porcentaje_B", "porcentaje_C")
 
 
 def group_label(agrupar_por: str, row: dict[str, Any]) -> str:
@@ -62,8 +62,7 @@ def completion_percent(done: int, required: int) -> float:
 
 
 def percentages(counts: list[int]) -> dict[str, float]:
-    """The share of each level among the levels counted (AD, A, B, C) and porcentaje_logro, the
-    share in A or AD (logro esperado or destacado)."""
+    """The share of each official achievement level among the levels counted (AD, A, B, C)."""
     total = sum(counts)
     ad, a, b, c = counts
     return {
@@ -71,7 +70,6 @@ def percentages(counts: list[int]) -> dict[str, float]:
         "porcentaje_A": percent(a, total),
         "porcentaje_B": percent(b, total),
         "porcentaje_C": percent(c, total),
-        "porcentaje_logro": percent(ad + a, total),
     }
 
 

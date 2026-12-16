@@ -74,8 +74,8 @@ def delta_bars(
     *,
     categorias: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Percentage-point variations between two periods (A+AD and C) per group plus Total,
-    optionally carrying the full AD/A/B/C counts per period."""
+    """Period-to-period achievement-level comparison per group with full AD/A/B/C counts per
+    period."""
     out: dict[str, Any] = {
         "tipo": "barras_variacion",
         "titulo": title,
@@ -190,13 +190,28 @@ def as_table(block: dict[str, Any]) -> dict[str, Any]:
     if kind == "barras_variacion":
         a = str(block.get("periodo_inicial") or "Inicial")
         b = str(block.get("periodo_final") or "Final")
+        categories = [str(c) for c in (block.get("categorias") or LEVELS)]
+        grupos = [g for g in (block.get("grupos") or []) if isinstance(g, dict)]
+        has_level_counts = any(
+            isinstance(g.get("niveles_inicial"), list) or isinstance(g.get("niveles_final"), list)
+            for g in grupos
+        )
+        if has_level_counts:
+            rows: list[list[Any]] = []
+            for g in grupos:
+                for period_lbl, key in ((a, "niveles_inicial"), (b, "niveles_final")):
+                    counts = g.get(key)
+                    if not isinstance(counts, list):
+                        continue
+                    vals = [counts[i] if i < len(counts) else 0 for i in range(len(categories))]
+                    total_c = sum(v for v in vals if isinstance(v, (int, float)))
+                    if total_c > 0:
+                        rows.append([g.get("etiqueta", ""), period_lbl, *vals, total_c])
+            return table(title, ["Grupo", "Periodo", *categories, "Total"], rows, note)
 
         def _delta_row(g: dict[str, Any]) -> list[Any]:
             return [
                 g.get("etiqueta", ""),
-                g.get("logro_inicial"),
-                g.get("logro_final"),
-                _signed_delta(g.get("var_logro")),
                 g.get("c_inicial"),
                 g.get("c_final"),
                 _signed_delta(g.get("var_c")),
@@ -204,23 +219,18 @@ def as_table(block: dict[str, Any]) -> dict[str, Any]:
                 g.get("alumnos_c_final"),
             ]
 
-        rows = [_delta_row(g) for g in (block.get("grupos") or [])]
-        if isinstance(block.get("total"), dict):
-            rows.append(_delta_row(block["total"]))
+        legacy_rows = [_delta_row(g) for g in grupos]
         return table(
             title,
             [
                 "Grupo",
-                f"% A+AD {a}",
-                f"% A+AD {b}",
-                "Var. A+AD",
                 f"% C {a}",
                 f"% C {b}",
                 "Var. C",
                 f"Alumnos con C {a}",
                 f"Alumnos con C {b}",
             ],
-            rows,
+            legacy_rows,
             note,
         )
 
