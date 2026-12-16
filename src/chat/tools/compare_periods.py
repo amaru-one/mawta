@@ -126,7 +126,7 @@ async def run(conn: AsyncConnection, args: Args) -> ToolOutcome:
     if isinstance(picked, str):
         return ToolOutcome(result={"sin_datos": picked})
     first, second = picked
-    agrupar_por = args.get("agrupar_por") or levels.default_grouping(scope)
+    agrupar_por = args.get("agrupar_por") or "area"
     before = await levels.summarize(conn, first, scope, agrupar_por)
     after = await levels.summarize(conn, second, scope, agrupar_por)
 
@@ -226,8 +226,9 @@ TOOL = Tool(
         "seccion": Param(resolve.SECCION_HINT),
         "area": Param(resolve.AREA_HINT),
         "agrupar_por": Param(
-            'One row per "area", per "competencia" or per "seccion". Default: per área, or per '
-            "competency when an área is given.",
+            'One row per "area", per "competencia" or per "seccion". Default: "area" '
+            "(producing one combined comparison when filtered to a single área); pass "
+            '"competencia" only when the director explicitly asks for a per-competency comparison.',
             enum=levels.GROUPING_NAMES,
         ),
         "mostrar_bloque": MOSTRAR_BLOQUE,

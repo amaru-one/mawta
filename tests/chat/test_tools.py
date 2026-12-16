@@ -409,8 +409,20 @@ async def test_comparing_named_periods_with_filters_and_grouping(chat_url: str):
         "Bimestre III",
     )
     assert out.result["alcance"] == after.result["alcance"]
-    assert out.result["agrupado_por"] == "competencia"
+    assert out.result["agrupado_por"] == "area"
     assert out.result["totales"]["final"]["C"] == after.result["totales_de_niveles"]["C"]
+    by_comp = await call(
+        chat_url,
+        "comparar_periodos",
+        {
+            "periodo_inicial": "B-I",
+            "periodo_final": "B-III",
+            "area": "mate",
+            "seccion": "3ro A",
+            "agrupar_por": "competencia",
+        },
+    )
+    assert by_comp.result["agrupado_por"] == "competencia"
     by_section = await call(chat_url, "comparar_periodos", {"agrupar_por": "seccion"})
     assert {g["grupo"] for g in by_section.result["grupos"]} <= {"2do A", "3ro A", "5to B"}
 
