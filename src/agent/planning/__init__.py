@@ -30,7 +30,7 @@ KIND_SESSIONS = "sessions"
 
 # Changes whenever the instructions in prompts/ change, so a generation can be traced to the prompt
 # that produced it.
-PROMPT_VERSION = "planning-2026-12-15.1"
+PROMPT_VERSION = "planning-2026-12-18.1"
 
 _PROMPTS = Path(__file__).parent / "prompts"
 
