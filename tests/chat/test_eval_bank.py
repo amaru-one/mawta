@@ -97,7 +97,7 @@ def test_word_limits_are_the_prompts_targets_and_spare_specific_and_copilot_ques
     assert all(c.category in (BASE, DEMO) for c in limited)
     # A question that asks for a specific detail or a list of names has no limit.
     for case_id in ("base-repetir-quinto", "demo-sin-nivel", "comp-colegio", "base-secciones",
-                    "base-detalle-areas-1a", "base-competencias-mat", "base-c-mat-1b-lista"):  # fmt: skip
+                    "base-detalle-areas-1a", "base-competencias-mat", "base-c-cyt-1b-lista"):  # fmt: skip
         assert BY_ID[case_id].max_words is None, case_id
 
 
@@ -106,8 +106,8 @@ def test_a_very_specific_question_checks_every_item_it_asks_for():
     # are four, and the list of students names each one.
     assert len(BY_ID["base-detalle-areas-1a"].facts) == 10
     assert len(BY_ID["base-competencias-mat"].facts) == 4
-    assert len(BY_ID["base-c-mat-1b-lista"].facts) == 4
-    for case_id in ("base-detalle-areas-1a", "base-competencias-mat", "base-c-mat-1b-lista"):
+    assert len(BY_ID["base-c-cyt-1b-lista"].facts) == 4
+    for case_id in ("base-detalle-areas-1a", "base-competencias-mat", "base-c-cyt-1b-lista"):
         case = BY_ID[case_id]
         assert case.category == BASE and case.tools and case.args and case.source, case_id
 
