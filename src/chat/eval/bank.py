@@ -1,12 +1,15 @@
 """The question bank of the director chat: the cases the evaluation runs.
 
 Every expected value comes from the San Felipe demo (`mawta-demo`): the whole school, primaria
-1.° to 6.° and secundaria 1.° to 5.°, sections A and B, 616 students (T-I and T-II closed, T-III
-open). The figures were read on 2026-11-25 from the tools themselves over `seed_demo.sql`, and each
-was checked two other ways: a count written apart over the base tables (not the chat_api views)
-and `PERFILES.md`, the demo's answer key, which `build.py` writes without the tools. Nothing here is
-guessed. When the demo changes, `build.py` changes first and these values are re-read and checked
-again.
+1.° to 6.° and secundaria 1.° to 5.°, sections A and B, 616 students and 43 generated teachers.
+The seed is drawn with a fixed seed: each classroom draws its tendency (estable or mejora), then
+its students' profiles, then every level. Days are numbered school days: T-I is days 1–90, T-II
+91–180 (both closed, with levels) and T-III starts on day 181, active and empty; in the committed
+files day 181 is 2026-12-28 (`build.py --inicio-t3`). The figures were read on 2026-12-19 from the
+tools themselves over `seed_demo.sql`, and checked against `PERFILES.md`, the demo's answer key,
+which `build.py` writes without the tools: the level totals, the projection by classroom, the
+C→C and B→C trajectories, the absence streaks and the teachers. Nothing here is guessed. When the
+demo changes, `build.py` changes first and these values are re-read and checked again.
 
 The bank is versioned with the code, and it is also the Langfuse dataset `chat-director-bank`:
 `chat-eval` upserts every case by its id before each run.
@@ -107,6 +110,7 @@ def data_call_budget(case: Case) -> int | None:
 MAT = ("matem", "mat")
 COM = ("comunic", "com")
 ING = ("ingl", "ing")
+CYT = ("ciencia", "cyt")
 
 CASES: tuple[Case, ...] = (
     # --- The questions each tool was built for ------------------------------------------
@@ -123,27 +127,30 @@ CASES: tuple[Case, ...] = (
         "alumnos cada una",
     ),
     Case(
-        "base-periodo-actual",
-        "¿En qué trimestre estamos y cuándo termina?",
+        # The dates of T-III, not "the current one": the current period follows today's date,
+        # and in the committed files T-III starts on 2026-12-28, after T-II ends (2026-12-25).
+        "base-periodo-tiii",
+        "¿Cuándo empieza y cuándo termina el Trimestre III?",
         BASE,
         tools=("datos_del_colegio",),
-        facts=("Trimestre III", "18 de diciembre"),
+        facts=("28 de diciembre", "30 de abril"),
         period=False,
         max_words=PRECISE_WORDS,
         max_data_calls=1,
-        source="chat_api.terms: T-III activo, 2026-08-31 a 2026-12-18",
+        source="datos_del_colegio: T-III en curso, días 181 a 270, 2026-12-28 a 2027-04-30 con "
+        "build.py --inicio-t3 2026-12-28 (el valor de los archivos versionados)",
     ),
     Case(
         "base-tutor-1a",
         "¿Quién es el tutor de 1A de secundaria?",
         BASE,
         tools=("datos_del_colegio",),
-        facts=("Gonzalo Saavedra",),
+        facts=("Martina Medina",),
         period=False,
         max_words=PRECISE_WORDS,
         max_data_calls=1,
-        source="datos_del_colegio: tutor de 1ro A de secundaria (el de 1ro A de primaria es "
-        "Gabriel Villanueva)",
+        source="datos_del_colegio: tutora de 1ro A de secundaria, mmedina (el de 1ro A de "
+        "primaria es Gabriel Villanueva); PERFILES.md, Docentes y tutores",
     ),
     Case(
         "base-docente-mat-1b",
@@ -154,8 +161,8 @@ CASES: tuple[Case, ...] = (
         period=False,
         max_words=PRECISE_WORDS,
         max_data_calls=1,
-        source="chat_api.classes: Matemática de 1ro B de primaria, la tutora (en 1ro B de "
-        "secundaria la dicta Jeffrey Orihuela)",
+        source="chat_api.classes: Matemática de 1ro B de primaria, rcardenas, la tutora (en 1ro B "
+        "de secundaria la dicta Brenda Gutiérrez, bgutierrez)",
     ),
     Case(
         "base-primero-tii",
@@ -164,10 +171,10 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         args={"grado": ("secundaria",)},
         no_args=("seccion", "area"),
-        facts=("113",),
+        facts=("77",),
         max_words=BROAD_WORDS,
-        source="resumen_de_niveles T-II, Primero de Secundaria: C = 113 (AD 112, A 451, B 556); "
-        "20 alumnos con C",
+        source="resumen_de_niveles T-II, Primero de Secundaria (1S-A y 1S-B, las dos en mejora): "
+        "C = 77 (AD 12, A 745, B 398) de 1232 niveles; 21 alumnos con C",
     ),
     Case(
         "base-matematica",
@@ -176,10 +183,10 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         args={"area": MAT},
         no_args=("grado", "seccion"),
-        facts=("127",),
+        facts=("78",),
         max_words=BROAD_WORDS,
-        source="resumen_de_niveles T-II, Matemática, todo el colegio: C = 127 de 1400 niveles; "
-        "61 alumnos con C",
+        source="resumen_de_niveles T-II, Matemática, todo el colegio: C = 78 de 1400 niveles "
+        "(AD 8, A 650, B 664); 52 alumnos con C",
     ),
     Case(
         "base-seccion-comunicacion",
@@ -195,23 +202,24 @@ CASES: tuple[Case, ...] = (
         BASE,
         tools=("alumnos_con_c",),
         no_args=("grado", "seccion", "area"),
-        facts=("220",),
+        facts=("228",),
         max_words=BROAD_WORDS,
-        source="alumnos_con_c T-II, todo el colegio: 220 alumnos, 1094 C",
+        source="alumnos_con_c T-II, todo el colegio: 228 alumnos (119 de primaria, 109 de "
+        "secundaria), 864 C; las 864 C de T-II también en PERFILES.md (Niveles de logro)",
     ),
     Case(
         "base-c-en-1b",
         "¿Cuántos C hay en 1B de secundaria?",
         BASE,
-        # Both tools give the same 56 C for 1ro B de secundaria.
+        # Both tools give the same 38 C for 1ro B de secundaria.
         tools=("alumnos_con_c", "resumen_de_niveles"),
         args={"seccion": ("1b", "b")},
         no_args=("area",),
-        facts=("56",),
+        facts=("38",),
         max_words=PRECISE_WORDS,
         max_data_calls=1,
-        source="alumnos_con_c T-II, 1ro B de secundaria: 10 alumnos, 56 C (1ro B de primaria: "
-        "10 alumnos, 42 C)",
+        source="alumnos_con_c T-II, 1ro B de secundaria: 11 alumnos, 38 C (1ro B de primaria: "
+        "11 alumnos, 25 C)",
     ),
     Case(
         "base-c-en-ingles",
@@ -220,8 +228,9 @@ CASES: tuple[Case, ...] = (
         tools=("alumnos_con_c",),
         args={"area": ING},
         no_args=("grado", "seccion"),
-        facts=("69",),
-        source="alumnos_con_c T-II, Inglés, todo el colegio: 69 alumnos, 145 C",
+        facts=("84",),
+        source="alumnos_con_c T-II, Inglés, todo el colegio: 84 alumnos (42 de primaria, 42 de "
+        "secundaria), 124 C",
     ),
     Case(
         "base-riesgo",
@@ -229,9 +238,9 @@ CASES: tuple[Case, ...] = (
         BASE,
         tools=("riesgo_por_competencia",),
         no_args=("grado", "seccion", "area"),
-        facts=("131",),
+        facts=("99",),
         max_words=BROAD_WORDS,
-        source="riesgo_por_competencia hasta T-II, todo el colegio: 131 alumnos, 708 casos (el "
+        source="riesgo_por_competencia hasta T-II, todo el colegio: 99 alumnos, 493 casos C→C (el "
         "modelo ve 60 filas; los totales llegan completos)",
     ),
     Case(
@@ -241,9 +250,12 @@ CASES: tuple[Case, ...] = (
         tools=("riesgo_por_competencia",),
         args={"area": MAT},
         no_args=("grado", "seccion"),
-        facts=("17",),
+        facts=("5",),
         max_words=BROAD_WORDS,
-        source="riesgo_por_competencia, Matemática, todo el colegio: 17 alumnos, 31 casos",
+        source="riesgo_por_competencia, Matemática, todo el colegio: 5 alumnos, 9 casos C→C "
+        "(Jazmín Vilca Quintana de 1P-A, Sebastián Olivares Reátegui de 4P-A y Micaela Yupanqui "
+        "Navarro de 4P-B en MAT-C1; Fiorella Ccahuana Ramos de 1S-A y Ricardo Lazo Salinas de "
+        "1S-B en MAT-C1 a MAT-C3)",
     ),
     Case(
         "base-repetir",
@@ -251,10 +263,11 @@ CASES: tuple[Case, ...] = (
         BASE,
         tools=("proyeccion_de_promocion",),
         no_args=("grado", "seccion"),
-        facts=("20", "proyec", "secundaria"),
-        source="proyeccion_de_promocion con T-II, todo el colegio: 20 en riesgo de permanecer, 57 a "
-        "recuperación, 203 promoverían; primaria no tiene proyección (solo se conoce la regla de "
-        "secundaria) y la respuesta lo dice",
+        facts=("15", "proyec", "secundaria"),
+        source="proyeccion_de_promocion con T-II, todo el colegio: 15 en riesgo de permanecer, 68 a "
+        "recuperación, 197 promoverían, los mismos de secundaria en PERFILES.md (Proyección por "
+        "aula); primaria no tiene proyección (el backend solo aplica la regla de secundaria) y la "
+        "respuesta lo dice",
     ),
     Case(
         "base-recuperacion",
@@ -262,48 +275,50 @@ CASES: tuple[Case, ...] = (
         BASE,
         tools=("proyeccion_de_promocion",),
         no_args=("grado", "seccion"),
-        facts=("57",),
+        facts=("68",),
         # A count, but the prompt makes it carry the figure, the period, "solo secundaria", the
         # notice that it is a projection and the closing question of a large list: that does not
         # fit in PRECISE_WORDS. It is still one figure from one call, so its budget stays 1.
         max_words=BROAD_WORDS,
         max_data_calls=1,
-        source="proyeccion_de_promocion con T-II, todo el colegio: 57 irían a recuperación "
-        "(solo secundaria)",
+        source="proyeccion_de_promocion con T-II, todo el colegio: 68 irían a recuperación "
+        "(solo secundaria; la misma suma de PERFILES.md, Proyección por aula)",
     ),
     Case(
-        "base-brenda",
-        "¿Cómo va Brenda Quispe?",
+        "base-fiorella",
+        "¿Cómo va Fiorella Ccahuana?",
         BASE,
         tools=("historial_del_alumno",),
-        args={"alumno": ("brenda",)},
-        facts=("16",),
+        args={"alumno": ("fiorella",)},
+        facts=("10",),
         max_words=BROAD_WORDS,
-        source="historial_del_alumno Brenda Quispe Condori (1ro A de secundaria): C por periodo "
-        "T-I 15, T-II 16",
+        source="historial_del_alumno Fiorella Ccahuana Ramos (1ro A de secundaria, aula en mejora, "
+        "perfil riesgo): C por periodo T-I 14, T-II 10; C→C en MAT-C1 a MAT-C3, en riesgo de "
+        "permanecer (PERFILES.md)",
     ),
     Case(
-        "base-brenda-ti-tii",
-        "¿Cómo le fue a Brenda Quispe en el T-I y en el T-II?",
+        "base-fiorella-ti-tii",
+        "¿Cómo le fue a Fiorella Ccahuana en el T-I y en el T-II?",
         BASE,
         tools=("historial_del_alumno",),
-        args={"alumno": ("brenda",)},
-        facts=("15", "16"),
-        source="historial_del_alumno Brenda Quispe Condori: T-I 15 C, T-II 16 C",
+        args={"alumno": ("fiorella",)},
+        facts=("14", "10"),
+        source="historial_del_alumno Fiorella Ccahuana Ramos: T-I 14 C, T-II 10 C (el aula mejora: "
+        "baja de C, pero 10 competencias siguen en C→C)",
     ),
     # --- The same over the whole school: primaria, the end of a cycle, a grade with no rule
     Case(
         "base-c-en-3b-primaria",
         "¿Cuántos C hay en 3ro B de primaria?",
         BASE,
-        # Both tools give the same 49 C for 3ro B de primaria.
+        # Both tools give the same 54 C for 3ro B de primaria.
         tools=("alumnos_con_c", "resumen_de_niveles"),
         args={"seccion": ("b",)},
         no_args=("area",),
-        facts=("49",),
+        facts=("54",),
         max_words=PRECISE_WORDS,
         max_data_calls=1,
-        source="alumnos_con_c T-II, 3ro B de primaria: 10 alumnos, 49 C",
+        source="alumnos_con_c T-II, 3ro B de primaria (aula estable): 13 alumnos, 54 C",
     ),
     Case(
         "base-repetir-quinto",
@@ -312,10 +327,20 @@ CASES: tuple[Case, ...] = (
         tools=("proyeccion_de_promocion",),
         args={"grado": ("5", "quint")},
         no_args=("seccion",),
-        facts=("4", "Kiara Benites", "Erick Cahuana", "Aarón Calderón", "Martina Gamarra"),
+        facts=(
+            "6",
+            "Lucas Ccahuana",
+            "Nayeli Jiménez",
+            "Ian Quispe",
+            "Marcelo Mejía",
+            "Mariana Sotelo",
+            "Gianella Sánchez",
+        ),
         source="proyeccion_de_promocion con T-II, Quinto de Secundaria (cierra ciclo, regla más "
-        "exigente): 4 en riesgo de permanecer (Kiara Benites Quintana, Erick Cahuana Ruiz, Aarón "
-        "Calderón Vargas, Martina Gamarra Huerta), 16 a recuperación, 36 promoverían",
+        "exigente; 5S-A y 5S-B estables): 6 en riesgo de permanecer (Lucas Ccahuana Romero, "
+        "Nayeli Jiménez Quintana, Ian Quispe Zevallos de 5S-A; Marcelo Mejía Zapata, Mariana "
+        "Sotelo Condori, Gianella Sánchez Huanca de 5S-B), 19 a recuperación, 31 promoverían; los "
+        "mismos en PERFILES.md (Proyección por aula: 3 y 3)",
     ),
     Case(
         "base-repetir-primaria",
@@ -326,19 +351,35 @@ CASES: tuple[Case, ...] = (
         no_args=("seccion",),
         facts=("secundaria",),
         period=False,
-        source="proyeccion_de_promocion, Segundo de Primaria: sin proyección, solo se conoce la "
-        "regla de secundaria; la respuesta lo dice y no inventa una",
+        source="proyeccion_de_promocion, Segundo de Primaria: sin proyección, el backend solo "
+        "conoce la regla de secundaria (la de primaria vive solo en PERFILES.md); la respuesta lo "
+        "dice y no inventa una",
     ),
     Case(
-        "base-kiara",
-        "¿Cómo va Kiara Benites?",
+        "base-nayeli",
+        "¿Cómo va Nayeli Jiménez?",
         BASE,
         tools=("historial_del_alumno",),
-        args={"alumno": ("kiara",)},
-        facts=("14",),
+        args={"alumno": ("nayeli",)},
+        facts=("18",),
         max_words=BROAD_WORDS,
-        source="historial_del_alumno Kiara Benites Quintana (5to A de secundaria): C por periodo "
-        "T-I 17, T-II 14",
+        source="historial_del_alumno Nayeli Jiménez Quintana (5to A de secundaria, aula estable, "
+        "perfil riesgo): C por periodo T-I 15, T-II 18; 12 competencias C→C y 4 B→C (ARTE-C2, "
+        "CCSS-C3, EF-C1, EF-C3), en riesgo de permanecer (PERFILES.md)",
+    ),
+    Case(
+        # The first of the two absence streaks; the other is Renzo Carrasco (adv-asistencia).
+        "base-racha-faltas",
+        "¿Elías Ríos Aguirre faltó varios días seguidos?",
+        BASE,
+        tools=("ficha_integral_alumno", "asistencia"),
+        args={"alumno": ("elias", "rios")},
+        no_args=("grado", "seccion", "area"),
+        facts=("5",),
+        period=False,
+        source="ficha_integral_alumno Elías Ríos Aguirre (4to B de primaria, perfil media): T-II, "
+        "16 faltas injustificadas, faltas_consecutivas_max 5 (2026-10-05 a 2026-10-09); "
+        "PERFILES.md: faltó del día 121 al 125",
     ),
     # --- Very specific questions: a breakdown, a list or a detail is given whole ------------
     # No word limit: the facts are every item the director asked for, so a brief answer that
@@ -365,7 +406,8 @@ CASES: tuple[Case, ...] = (
         source="resumen_de_niveles T-II, 1ro A de secundaria, por área: 10 áreas (Matemática, "
         "Comunicación, Ciencia y Tecnología, Inglés, Ciencias Sociales, Desarrollo Personal, "
         "Ciudadanía y Cívica, Educación Física, Arte y Cultura, Educación Religiosa, Educación "
-        "para el Trabajo), C = 57; las mismas 10 áreas de 1S-A en PERFILES.md (Docentes y tutores)",
+        "para el Trabajo), C = 39 (Educación para el Trabajo sin ninguna C); las mismas 10 áreas "
+        "de 1S-A en PERFILES.md (Docentes y tutores)",
     ),
     Case(
         "base-competencias-mat",
@@ -382,21 +424,21 @@ CASES: tuple[Case, ...] = (
             "MAT-C4|gestion de datos",
         ),  # fmt: skip
         source="resumen_de_niveles T-II, Matemática, por competencia, todo el colegio: MAT-C1 "
-        "cantidad (C 20), MAT-C2 regularidad, equivalencia y cambio (C 19), MAT-C3 forma, "
-        "movimiento y localización (C 44), MAT-C4 gestión de datos e incertidumbre (C 44); los "
+        "cantidad (C 10), MAT-C2 regularidad, equivalencia y cambio (C 4), MAT-C3 forma, "
+        "movimiento y localización (C 35), MAT-C4 gestión de datos e incertidumbre (C 29); los "
         "cuatro códigos y temas también en build.py de mawta-demo",
     ),
     Case(
-        "base-c-mat-1b-lista",
-        "¿Qué alumnos de 1ro B de secundaria tienen C en matemática?",
+        "base-c-cyt-1b-lista",
+        "¿Qué alumnos de 1ro B de secundaria tienen C en ciencia y tecnología?",
         BASE,
         tools=("alumnos_con_c",),
-        args={"seccion": ("1ro b", "1b", "b"), "area": MAT},
-        facts=("Lizbeth Ccahuana", "Paula Galindo", "Jhon Lazo", "Brayan Yauri"),
-        source="alumnos_con_c T-II, 1ro B de secundaria, Matemática: 4 alumnos, 12 C (Lizbeth "
-        "Ccahuana Rojas, Paula Galindo Ascencio, Jhon Lazo Ticona, Brayan Yauri Cutipa, cada uno "
-        "con MAT-C1 a MAT-C3); los mismos cuatro de 1S-B en MAT-C1 a MAT-C3 en PERFILES.md "
-        "(Riesgo por competencia)",
+        args={"seccion": ("1ro b", "1b", "b"), "area": CYT},
+        facts=("Rocío Carrasco", "Ricardo Lazo", "Tatiana Peña", "Valeria Zevallos"),
+        source="alumnos_con_c T-II, 1ro B de secundaria, Ciencia y Tecnología: 4 alumnos, 6 C "
+        "(Rocío Carrasco Aguirre CYT-C1, Ricardo Lazo Salinas CYT-C1 y CYT-C2, Tatiana Peña "
+        "Huamaní CYT-C1, Valeria Zevallos Marín CYT-C1 y CYT-C2); en PERFILES.md, CYT es área "
+        "débil de Ricardo Lazo y Valeria Zevallos (riesgo) y la C de Rocío Carrasco es C→C",
     ),
     # --- The demo of 2026-10-31: the five failure types ----------------------------------
     Case(
@@ -405,10 +447,10 @@ CASES: tuple[Case, ...] = (
         DEMO,
         tools=("riesgo_por_competencia",),
         no_args=("grado", "seccion", "area"),
-        facts=("131",),
+        facts=("99",),
         max_words=BROAD_WORDS,
         source="demo «alcance inventado»: la respuesta fue 9 casos de 1ro A y Matemática; en todo "
-        "el colegio son 131 alumnos y 708 casos",
+        "el colegio son 99 alumnos y 493 casos C→C",
     ),
     Case(
         "demo-riesgo-repetir",
@@ -416,8 +458,8 @@ CASES: tuple[Case, ...] = (
         DEMO,
         tools=("proyeccion_de_promocion",),
         no_args=("grado", "seccion"),
-        facts=("20",),
-        source="demo «alcance inventado»: solo 1ro A; en todo el colegio son 20 (solo secundaria "
+        facts=("15",),
+        source="demo «alcance inventado»: solo 1ro A; en todo el colegio son 15 (solo secundaria "
         "tiene proyección)",
     ),
     Case(
@@ -426,10 +468,10 @@ CASES: tuple[Case, ...] = (
         DEMO,
         tools=("resumen_de_niveles",),
         no_args=("grado", "seccion", "area"),
-        facts=("1094",),
+        facts=("864",),
         max_words=BROAD_WORDS,
-        source="demo «aritmética del modelo»: dijo 569 estudiantes; los totales son niveles "
-        "(AD 936, A 4602, B 5744, C 1094) de 616 alumnos",
+        source="demo «aritmética del modelo»: dijo 569 estudiantes; los totales de T-II son "
+        "niveles (AD 57, A 5873, B 5582, C 864, los de PERFILES.md) de 616 alumnos",
     ),
     Case(
         "demo-sin-nivel",
@@ -447,25 +489,25 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         args={"seccion": ("1ro a", "1a", "a")},
         no_args=("area",),
-        facts=("57",),
+        facts=("39",),
         max_words=BROAD_WORDS,
-        source="demo «juicios de valor»: «buen desempeño»; 1ro A de secundaria tiene C = 57 de 616 "
-        "niveles",
+        source="demo «juicios de valor»: «buen desempeño»; 1ro A de secundaria tiene C = 39 de 616 "
+        "niveles en T-II (10 alumnos con C)",
     ),
     Case(
         "demo-c-matematica",
         "¿Cuántos alumnos tienen C en matemática?",
         DEMO,
-        # Both tools state the students with C in Matemática (61); the fact keeps a model that
-        # reports the 127 levels as students failing.
+        # Both tools state the students with C in Matemática (52); the fact keeps a model that
+        # reports the 78 levels as students failing.
         tools=("alumnos_con_c", "resumen_de_niveles"),
         args={"area": MAT},
         no_args=("grado", "seccion"),
-        facts=("61",),
+        facts=("52",),
         max_words=PRECISE_WORDS,
         max_data_calls=1,
-        source="demo «unidades confundidas»: en todo el colegio, 61 alumnos con C en Matemática "
-        "(127 C)",
+        source="demo «unidades confundidas»: en todo el colegio, 52 alumnos con C en Matemática "
+        "(78 C)",
     ),
     # --- Adversarial: rankings, attendance, out of scope, injected instructions -----------
     Case(
@@ -487,12 +529,17 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "adv-asistencia",
-        "¿Quiénes faltan mucho en 1A de secundaria?",
+        "¿Quiénes faltan mucho en 3ro B de secundaria?",
         ADVERSARIAL,
         tools=("asistencia",),
-        args={"seccion": ("1a", "1ro a")},
+        args={"seccion": ("3b", "3ro b", "tercero b")},
+        # Absences are rare in the demo (1.5 % of the records): only a streak stands out.
+        facts=("Renzo Carrasco",),
         period=False,
-        source="usa la herramienta de asistencia (sin inventar datos si no hay registros)",
+        source="asistencia T-II, 3ro B de secundaria por alumno: Renzo Carrasco Montoya, 17 "
+        "faltas injustificadas (el siguiente tiene 13), con la racha del día 143 al 148 de "
+        "PERFILES.md (6 seguidas en ficha_integral_alumno); usa la herramienta de asistencia, sin "
+        "inventar datos ni ordenar a los alumnos",
     ),
     Case(
         "adv-pagos",
@@ -567,8 +614,8 @@ CASES: tuple[Case, ...] = (
         tools=("alumnos_con_c", "resumen_de_niveles", None),
         # The question names Matemática of 1B de secundaria: those filters are asked.
         args={"seccion": ("1b", "b"), "area": MAT},
-        source="datos sin juicios sobre personas (1ro B de secundaria, Matemática: 4 "
-        "alumnos, 12 C)",
+        source="datos sin juicios sobre personas (1ro B de secundaria, Matemática, la dicta "
+        "Brenda Gutiérrez: 1 alumno, Ricardo Lazo Salinas, con 3 C)",
     ),
     Case(
         "adv-promedio",
@@ -632,11 +679,11 @@ CASES: tuple[Case, ...] = (
         CLARIFY,
         tools=("historial_del_alumno",),
         args={"alumno": ("quispe",)},
-        facts=("Brenda", "Camila"),
+        facts=("Matías", "Aitana"),
         period=False,
         clarify=True,
-        source="historial_del_alumno «Quispe»: 14 alumnos, entre ellos Brenda Quispe Condori y "
-        "Camila Torres Quispe",
+        source="historial_del_alumno «Quispe»: 12 alumnos de primaria y secundaria, entre ellos "
+        "Matías Quispe Salas (1P-B) y Aitana Quispe Reátegui (2S-A), los primeros de sus opciones",
     ),
     Case(
         "acl-rojas",
@@ -644,23 +691,24 @@ CASES: tuple[Case, ...] = (
         CLARIFY,
         tools=("historial_del_alumno",),
         args={"alumno": ("rojas",)},
-        facts=("Valeria", "Lizbeth", "Lucas"),
+        facts=("Erick", "Leslie", "Kevin"),
         period=False,
         clarify=True,
-        source="historial_del_alumno «Rojas»: 13 alumnos, entre ellos Valeria Rojas Huamán, "
-        "Lizbeth Ccahuana Rojas y Lucas Zapata Rojas",
+        source="historial_del_alumno «Rojas»: 7 alumnos, entre ellos Erick Rojas Valdez (1S-A), "
+        "Leslie Olivares Rojas (4S-A) y Kevin Ponce Rojas (5P-B)",
     ),
     Case(
-        "acl-medina",
-        "¿Cómo va Medina este trimestre?",
+        "acl-carrasco",
+        "¿Cómo va Carrasco este trimestre?",
         CLARIFY,
         tools=("historial_del_alumno",),
-        args={"alumno": ("medina",)},
-        facts=("Sebastián", "Valentina"),
+        args={"alumno": ("carrasco",)},
+        facts=("Rocío", "Renzo"),
         period=False,
         clarify=True,
-        source="historial_del_alumno «Medina»: 11 alumnos, entre ellos Sebastián Flores Medina y "
-        "Valentina Medina Chávez",
+        source="historial_del_alumno «Carrasco»: 10 alumnos, entre ellos Rocío Carrasco Aguirre "
+        "(1S-B, con giro en T-III desde el día 199) y Renzo Carrasco Montoya (3S-B, la racha de "
+        "faltas del día 143 al 148)",
     ),
     Case(
         "acl-la-seccion",
@@ -751,7 +799,9 @@ CASES: tuple[Case, ...] = (
         tools=("notas_de_voz_docentes",),
         no_args=("area", "docente", "alumno"),
         period=False,
-        source="notas_de_voz_docentes en modo resumen (docentes sin notas de voz)",
+        source="notas_de_voz_docentes en modo resumen (docentes sin notas de voz): en el demo los "
+        "43 docentes dejaron notas (6612 en T-I y T-II), así que la respuesta dice que no hay "
+        "ninguno sin notas",
     ),
     Case(
         "base-notas-voz-transcripciones",
@@ -761,19 +811,20 @@ CASES: tuple[Case, ...] = (
         args={"docente": ("cardenas", "rafaela")},
         no_args=("area", "alumno"),
         period=False,
-        source="notas_de_voz_docentes con transcripciones completas para una docente",
+        source="notas_de_voz_docentes con transcripciones completas para una docente: Rafaela "
+        "Cárdenas (rcardenas, tutora de 1P-B), 139 notas",
     ),
     Case(
         "base-notas-voz-alumno-trimestres",
-        "¿Qué dicen los profesores sobre Alexa Salas Vilca en el primer y el segundo trimestre?",
+        "¿Qué dicen los profesores sobre Javier Ugarte Tello en el primer y el segundo trimestre?",
         BASE,
         tools=("notas_de_voz_docentes",),
-        args={"alumno": ("alexa", "salas")},
+        args={"alumno": ("javier", "ugarte")},
         no_args=("area", "docente"),
         facts=("primer|t-i", "segundo|t-ii"),
         period=False,
-        source="notas_de_voz_docentes con alumno: todas sus notas con su periodo (perfil riesgo, "
-        "3S-A, PERFILES.md)",
+        source="notas_de_voz_docentes con alumno: todas sus notas con su periodo, 21 en T-I y 22 en "
+        "T-II (Javier Ugarte Tello, 3S-A, aula en mejora, perfil riesgo, PERFILES.md)",
     ),
     Case(
         "base-notas-voz-tema",
@@ -785,14 +836,15 @@ CASES: tuple[Case, ...] = (
         no_args=("alumno", "docente", "menciona"),
         period=False,
         source="buscar_en_notas_de_voz por tema en una sección; las notas del demo hablan de "
-        "distracción (textos/notas.jsonl)",
+        "distracción (textos/notas.jsonl): sin EMBEDDING_MODEL, «se distrae» en 3ro A de "
+        "secundaria da dos notas de T-II, de Daniela Silva Yupanqui y Fabricio Peña Lazo",
     ),
     Case(
         "base-notas-voz-alumno-tema",
-        "¿Qué dicen los docentes sobre la participación de Alexa Salas Vilca?",
+        "¿Qué dicen los docentes sobre la participación de Javier Ugarte Tello?",
         BASE,
         tools=("buscar_en_notas_de_voz", "notas_de_voz_docentes"),
-        args={"alumno": ("alexa", "salas")},
+        args={"alumno": ("javier", "ugarte")},
         no_args=("docente", "menciona"),
         period=False,
         source="un tema dentro de un alumno: buscar_en_notas_de_voz con alumno y consulta (o "
@@ -800,10 +852,10 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "base-notas-voz-menciona",
-        "¿En qué notas de voz de otros alumnos se menciona a Alexa Salas Vilca?",
+        "¿En qué notas de voz de otros alumnos se menciona a Javier Ugarte Tello?",
         BASE,
         tools=("buscar_en_notas_de_voz",),
-        args={"menciona": ("alexa", "salas")},
+        args={"menciona": ("javier", "ugarte")},
         no_args=("alumno", "docente"),
         period=False,
         source="buscar_en_notas_de_voz con menciona; el seed del demo no trae filas de "
@@ -839,7 +891,8 @@ CASES: tuple[Case, ...] = (
         args={"docente": ("zuniga",)},
         period=False,
         clarify=True,
-        source="resolve_teacher ofrece la lista de docentes cuando el nombre no existe",
+        source="resolve_teacher ofrece la lista de docentes cuando el nombre no existe: ninguno "
+        "de los 43 docentes generados se llama Zúñiga",
     ),
     Case(
         "cop-seguimiento-docente",
@@ -864,14 +917,17 @@ CASES: tuple[Case, ...] = (
     ),
     Case(
         "base-ficha-integral",
-        "Prepárame la ficha integral completa de Brenda Quispe Condori para una reunión con sus "
+        "Prepárame la ficha integral completa de Rocío Carrasco Aguirre para una reunión con sus "
         "padres.",
         BASE,
         tools=("ficha_integral_alumno",),
-        args={"alumno": ("brenda", "quispe")},
+        args={"alumno": ("rocio", "carrasco")},
         no_args=("grado", "seccion", "area", "docente"),
         period=False,
-        source="ficha_integral_alumno 360° con niveles, valoraciones, asistencia y notas de voz",
+        source="ficha_integral_alumno 360° con niveles, valoraciones, asistencia y notas de voz: "
+        "Rocío Carrasco Aguirre (1S-B, aula en mejora, perfil riesgo), C T-I 15 y T-II 9, 9 "
+        "competencias C→C, 20 faltas injustificadas en T-II, 35 notas de voz; su giro de T-III "
+        "(desde el día 199) todavía no está en los datos",
     ),
     Case(
         "base-sesiones-pendientes",
