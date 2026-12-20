@@ -322,3 +322,21 @@ async def planned_session(
         "total": int(total),
         "evidence": evidence,
     }
+
+
+async def experience_on(
+    conn: AsyncConnection, class_id: UUID, session_date: date
+) -> dict[str, Any] | None:
+    """The class's experience whose range covers the date, planned or still a draft: where a
+    session for that date is planned. None when no experience covers it."""
+    le = LearningExperience
+    row = await fetch_one(
+        conn,
+        select(le.id, le.title, le.status).where(
+            le.class_id == class_id,
+            le.starts_on <= session_date,
+            le.ends_on >= session_date,
+            le.deleted_at.is_(None),
+        ),
+    )
+    return dict(row) if row is not None else None

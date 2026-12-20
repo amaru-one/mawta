@@ -157,6 +157,7 @@ async def test_start_is_refused_outside_the_day_and_the_window(
 
     header = (await client.do(quispe, "GET", path(forgotten))).json()["header"]
     assert header["missed"] is True and header["can_start"] is False
+    assert header["plan"] is None and header["experience"] is None
     # A class still inside its 30 minutes of grace can be started late.
     late = await sessions.new(-60, -20)
     assert (await client.do(quispe, "POST", path(late, "/start"))).status_code == 200
@@ -327,6 +328,7 @@ async def test_the_plan_of_the_date_is_shown_and_marked(
     assert plan["experience_title"] == "La tiendita escolar"
     assert (plan["position"], plan["total"]) == (2, 2)
     assert plan["evidence"]["name"] == "Tabla de precios"
+    assert header["experience"]["id"] == str(planned["exp"])
 
     # A completed class is corrected while its term is open; a null field stays as it is.
     resp = await client.do(

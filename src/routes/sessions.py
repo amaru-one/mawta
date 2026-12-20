@@ -212,6 +212,7 @@ async def handle_session_roster(request: Request) -> Response:
         s = await lifecycle.state(conn, session_id)
         header.update(lifecycle_view(s))
         header["plan"] = await lifecycle.planned_session(conn, s["class_id"], s["session_date"])
+        header["experience"] = await lifecycle.experience_on(conn, s["class_id"], s["session_date"])
         session_date = parse_date(header["session_date"])
         roster, student_ids = await repo.get_session_roster(
             conn, session_id, header["class_id"], session_date, q
