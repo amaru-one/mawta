@@ -276,6 +276,19 @@ async def test_the_dashboard_keeps_a_class_in_progress_past_its_end(
     assert past[str(forgotten)]["missed"] is True
 
 
+async def test_a_class_ended_before_its_scheduled_end_is_past(
+    client: Client, quispe: str, sessions: Sessions
+):
+    ended_early = await sessions.new(-20, 25, status="completed")
+
+    resp = await client.do(quispe, "GET", f"/api/v1/classes/{FX.class_mat_5b}/dashboard")
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert str(ended_early) in {p["session_id"] for p in body["past"] or []}
+    assert str(ended_early) not in {u["session_id"] for u in body["upcoming"] or []}
+
+
 @pytest_asyncio.fixture
 async def planned(admin: Admin) -> AsyncIterator[dict[str, uuid.UUID]]:
     """A class of its own with a planned experience whose session of 2026-07-29 has evidence."""

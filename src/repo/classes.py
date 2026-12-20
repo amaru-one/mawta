@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PgUUID
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+import domain
 from db import fetch_all, fetch_one, fetch_required, scalar
 from mawta_schema.tables import (
     Assessment,
@@ -370,16 +371,18 @@ async def _list_sessions(
     conn: AsyncConnection, class_id: UUID, d: date, direction: str, limit: int
 ) -> list[dict[str, Any]] | None:
     """Upcoming (ascending) or past (descending) sessions. The split is by wall clock, not by
-    date alone. Past rows carry attendance and pending-grade chips. None when empty."""
+    date alone, and a class of today that already ended is past even before its scheduled end.
+    Past rows carry attendance and pending-grade chips. None when empty."""
     cs = ClassSession
     past = direction == "past"
+    ended = cs.status == domain.SESSION_COMPLETED
     if past:
         stmt = (
             select(*_SUMMARY, *_past_columns())
             .where(
                 or_(
                     cs.session_date < d,
-                    (cs.session_date == d) & (cs.scheduled_end_at < func.now()),
+                    (cs.session_date == d) & (ended | (cs.scheduled_end_at < func.now())),
                 )
             )
             .order_by(cs.session_date.desc(), cs.scheduled_start_at.desc())
@@ -390,7 +393,7 @@ async def _list_sessions(
             .where(
                 or_(
                     cs.session_date > d,
-                    (cs.session_date == d) & (cs.scheduled_end_at >= func.now()),
+                    (cs.session_date == d) & ~ended & (cs.scheduled_end_at >= func.now()),
                 )
             )
             .order_by(cs.session_date.asc(), cs.scheduled_start_at.asc())
