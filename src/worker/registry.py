@@ -15,6 +15,7 @@ from agent.runner import Outcome, Runner
 from settings import Settings
 from stt import Client as SttClient
 from web import Api
+from worker.handlers.autoclose import session_autoclose
 from worker.handlers.embed import voice_note_embed
 from worker.handlers.transcribe import AfterTranscript, voice_note_transcribe
 
@@ -93,7 +94,8 @@ def build_runner(api: Api) -> Runner:
 
 def default_registry(api: Api, runner: Runner | None = None) -> Registry:
     """voice_note.transcribe needs an STT client (built once here, not per job); agent.generate
-    runs Mawta's agents and manages its own transactions (OwnTx)."""
+    runs Mawta's agents and manages its own transactions (OwnTx); session.autoclose closes the
+    classes left in progress."""
     cfg = api.settings
     stt_client = SttClient(
         cfg.openrouter_api_key.get_secret_value(), cfg.transcribe_model, logger=api.logger
@@ -111,6 +113,9 @@ def default_registry(api: Api, runner: Runner | None = None) -> Registry:
     async def transcribe_job(conn: AsyncConnection, job: Job) -> None:
         await transcribe(conn, job.id, job.payload)
 
+    async def autoclose_job(conn: AsyncConnection, job: Job) -> None:
+        await session_autoclose(conn)
+
     own_tx: dict[str, OwnTxHandler] = {
         domain.JOB_KIND_AGENT_GENERATE: agent_generate(runner or build_runner(api))
     }
@@ -124,6 +129,9 @@ def default_registry(api: Api, runner: Runner | None = None) -> Registry:
         own_tx[domain.JOB_KIND_VOICE_NOTE_EMBED] = embed_job
 
     return Registry(
-        in_tx={domain.JOB_KIND_VOICE_NOTE_TRANSCRIBE: transcribe_job},
+        in_tx={
+            domain.JOB_KIND_VOICE_NOTE_TRANSCRIBE: transcribe_job,
+            domain.JOB_KIND_SESSION_AUTOCLOSE: autoclose_job,
+        },
         own_tx=own_tx,
     )

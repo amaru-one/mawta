@@ -5,6 +5,7 @@ from datetime import date, datetime, time
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -286,6 +287,7 @@ class ClassSession(Base):
         ForeignKeyConstraint(
             ["started_by_id"], ["teachers.id"], name="class_sessions_started_by_fk"
         ),
+        ForeignKeyConstraint(["ended_by_id"], ["teachers.id"], name="class_sessions_ended_by_fk"),
         ForeignKeyConstraint(
             ["academic_year_id", "term_id"],
             ["terms.academic_year_id", "terms.id"],
@@ -301,6 +303,18 @@ class ClassSession(Base):
         CheckConstraint(
             "((attendance_taken_at IS NULL) = (attendance_taken_by_id IS NULL))",
             name="class_sessions_attendance_consistent",
+        ),
+        CheckConstraint(
+            "((status <> 'completed'::text) OR (actual_end_at IS NOT NULL))",
+            name="class_sessions_completed_has_end",
+        ),
+        CheckConstraint(
+            "((end_source IS NULL) OR (end_source = ANY (ARRAY['teacher'::text, 'auto'::text])))",
+            name="class_sessions_end_source_check",
+        ),
+        CheckConstraint(
+            "((end_source = 'teacher'::text) <= (ended_by_id IS NOT NULL))",
+            name="class_sessions_ended_by_consistent",
         ),
         CheckConstraint(
             "((status = ANY (ARRAY['in_progress'::text, 'completed'::text])) <= (actual_start_at IS NOT NULL))",
@@ -346,7 +360,7 @@ class ClassSession(Base):
             postgresql_where=text("(deleted_at IS NULL)"),
         ),
         {
-            "comment": 'Una instancia con fecha concreta de una class. Ciclo de vida scheduled -> in_progress -> completed, con cancelled y rescheduled como alternativas terminales. La tarjeta "HOY · SIN INICIAR" es una fila scheduled para hoy; el botón "Iniciar clase" la mueve a in_progress y registra actual_start_at.'
+            "comment": 'Una instancia con fecha concreta de una class. Ciclo de vida scheduled -> in_progress -> completed, con cancelled y rescheduled como alternativas terminales. "Iniciar clase" la mueve a in_progress y registra actual_start_at: solo el día de la clase y hasta 30 minutos después del fin programado. Una fila scheduled pasado ese plazo es una clase olvidada (se calcula al leer, no se guarda). "Terminar clase" la mueve a completed con la asistencia completa; el cierre automático lo hace 30 minutos después del fin programado. Una clase terminada se puede reanudar dentro del mismo plazo.'
         },
     )
 
@@ -380,6 +394,26 @@ class ClassSession(Base):
         comment='Null significa que la asistencia nunca se marcó, que es exactamente lo que activa el recordatorio de "Asistencia sin marcar". Distinto de una sesión donde todos estuvieron ausentes.',
     )
     attendance_taken_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    ended_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        comment="El docente que tocó «Terminar clase». Null cuando la cerró el cierre automático o cuando la fila es anterior a esta columna.",
+    )
+    end_source: Mapped[str | None] = mapped_column(
+        Text,
+        comment="Cómo terminó la clase: 'teacher' (el docente la terminó, con la asistencia completa) o 'auto' (el cierre automático, 30 minutos después del fin programado, con o sin asistencia). Null mientras no terminó, y en filas anteriores a esta columna.",
+    )
+    plan_done: Mapped[bool | None] = mapped_column(
+        Boolean,
+        comment="Si el docente marcó como hecha la sesión planificada para esta fecha. Null cuando nunca la marcó o no había sesión planificada.",
+    )
+    evidence_done: Mapped[bool | None] = mapped_column(
+        Boolean,
+        comment="Si el docente marcó como recogida la evidencia planificada para esta sesión. Null cuando nunca la marcó o no había evidencia planificada.",
+    )
+    end_note: Mapped[str | None] = mapped_column(
+        Text,
+        comment="La nota del docente al terminar: qué cambió respecto del plan. Texto libre, opcional.",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()")
     )
