@@ -25,6 +25,12 @@ from mawta_schema.tables import (
     Term,
 )
 
+# Bimestre IV is the period in course: the chat tests read it as "actual". chat_api.terms
+# computes is_current from the database clock (now() in the school's time zone), which a test
+# cannot pin, so the period ends a year after the real date, and never before its nominal end
+# (2026-12-18).
+B_IV_ENDS_ON = max(dt.date(2026, 12, 18), dt.date.today() + dt.timedelta(days=365))
+
 
 def load(conn: Connection) -> None:
     """Extend the test school with the chat's levels. Run after fixtures.load."""
@@ -392,7 +398,7 @@ def load(conn: Connection) -> None:
                 "name": "Bimestre IV",
                 "short_name": "B-IV",
                 "starts_on": dt.date.fromisoformat("2026-10-10"),
-                "ends_on": dt.date.fromisoformat("2026-12-18"),
+                "ends_on": B_IV_ENDS_ON,
                 "status": "active",
             },
         ],
