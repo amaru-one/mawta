@@ -11,7 +11,7 @@ For a learning experience proposal:
 - In this step, return only the title, situation, competency ids, and dates required by the active tool. Criteria, evidence, and sessions are handled in their own steps.
 
 For an alternative situation:
-- Preserve the teacher's topic and idea, and do not change the learning the teacher intends to address.
+- Preserve the teacher's topic and idea, and do not change the learning the teacher intends to address. Respect the competencies selected by the teacher.
 - If a current situation was provided, use it as a reference and make the meaningful change requested by the teacher. If none was provided, propose a practical situation based on the topic and idea.
-- Use only context and resources supplied by the teacher. Do not invent events, outings, or resources.
+- Use only context and resources supplied by the teacher. Do not use personal names or student data. Refer to students as "los estudiantes". Do not invent events, celebrations, campaigns, outings, or resources. These rules also apply when no current situation or teacher context is provided.
 - Keep paragraph breaks when they help readability. Return only the situation text.

@@ -279,7 +279,7 @@ async def test_generate_criteria_fills_only_gaps(gplanner: Planner, agent_client
     runner = new_runner(agent_client, model)
     await must_run(runner, gen["id"])
 
-    assert "SIN CRITERIO" in model.calls[0].prompt
+    assert "NO CRITERION" in model.calls[0].prompt
     got = await get_generation(p, gen["id"])
     assert len(got["result"]["criteria_ids"]) == 1, "only the criterion filling the gap"
     e = await p.experience(exp["id"])
@@ -376,7 +376,7 @@ async def test_generate_evidences_and_sessions(
     await must_run(runner, gen["id"])
 
     prompt = model.calls[1].prompt
-    assert "2026-05-20 (miércoles)" in prompt and "2026-05-22" not in prompt
+    assert "2026-05-20 (Wednesday)" in prompt and "2026-05-22" not in prompt
     got = await get_generation(p, gen["id"])
     assert got["result"] == {"session_dates": ["2026-05-20", "2026-05-25", "2026-05-27"]}
     e = await p.experience(exp["id"])
