@@ -1,5 +1,6 @@
 """Enqueueing jobs."""
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -17,11 +18,13 @@ async def enqueue_job(
     payload: dict[str, Any],
     unique_key: str = "",
     max_attempts: int | None = None,
+    run_after: datetime | None = None,
 ) -> None:
     """Insert a job row, deduping against jobs_unique_key_idx when unique_key is non-empty.
     Runs inside the caller's transaction so the enqueue is atomic with the write that
     triggered it. max_attempts overrides the column default (20) for jobs whose retries must
-    stay few: a model call that keeps failing should fail its generation within seconds."""
+    stay few: a model call that keeps failing should fail its generation within seconds. run_after
+    schedules the job for later: it is not claimed before that time."""
     values: dict[str, Any] = {
         "kind": kind,
         "queue": "default",
@@ -31,6 +34,9 @@ async def enqueue_job(
     }
     if max_attempts is not None:
         values["max_attempts"] = max_attempts
+    if run_after is not None:
+        values["run_after"] = run_after
+        values["status"] = "scheduled"
     await conn.execute(
         pg_insert(Job)
         .values(**values)

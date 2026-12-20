@@ -23,11 +23,14 @@ from mawta_schema.tables import (
     CompetencyTermLevel,
     Course,
     GradeScaleLevel,
+    LearningExperience,
     Score,
     SectionMembership,
+    SessionOutlineEntry,
     Subject,
     VoiceNote,
 )
+from repo import session_lifecycle as lifecycle
 from repo.roster import roster_as_of
 
 
@@ -50,6 +53,14 @@ def _session_summary(row: RowMapping, past: bool = False) -> dict[str, Any]:
         "scheduled_end_at": row["scheduled_end_at"],
         "topic": row["topic"],
         "status": row["status"],
+        "start_deadline": row["start_deadline"],
+        "missed": row["missed"],
+        "end_source": row["end_source"],
+        "attendance_taken": row["attendance_taken"],
+        "has_plan": row["has_plan"],
+        "plan_has_evidence": row["plan_has_evidence"],
+        "plan_done": row["plan_done"],
+        "evidence_done": row["evidence_done"],
     }
     if past:
         out["present_count"] = row["present_count"]
@@ -93,17 +104,20 @@ async def get_class_dashboard(
         ),
     )
 
-    # next_session: today's earliest session that has not yet ended. A class can meet more
-    # than once in a day, so this is a wall-clock pick (scheduled_end_at >= now()). The
-    # status filter keeps a cancelled/rescheduled session out of the hero.
+    # next_session: today's class in progress, else today's earliest one that can still be
+    # started (until 30 minutes after its scheduled end). A class in progress stays in the hero
+    # past its scheduled end, so the teacher can still end it. The status filter keeps a
+    # cancelled/rescheduled session out of the hero.
     ns_row = await fetch_one(
         conn,
         select(*_SUMMARY)
         .where(
             ClassSession.class_id == class_id,
             ClassSession.session_date == today,
-            ClassSession.status.in_(("scheduled", "in_progress")),
-            ClassSession.scheduled_end_at >= func.now(),
+            or_(
+                ClassSession.status == "in_progress",
+                (ClassSession.status == "scheduled") & (func.now() <= lifecycle.deadline()),
+            ),
             ClassSession.deleted_at.is_(None),
         )
         .order_by(ClassSession.scheduled_start_at)
@@ -227,6 +241,8 @@ async def get_class_dashboard(
     if ns_row and upcoming is not None:
         upcoming = [s for s in upcoming if s["session_id"] != ns_row["id"]]
     past = await _list_sessions(conn, class_id, today, "past", 10)
+    if ns_row and past is not None:
+        past = [s for s in past if s["session_id"] != ns_row["id"]] or None
 
     return {
         "class_id": cls["id"],
@@ -257,6 +273,22 @@ async def get_class_dashboard(
     }
 
 
+def _planned_entry():
+    """The accepted outline entry planned for a session's class and date, correlated."""
+    e, le = SessionOutlineEntry, LearningExperience
+    return (
+        select(e.planned_evidence_id)
+        .join(le, (le.id == e.experience_id) & le.deleted_at.is_(None))
+        .where(
+            le.class_id == ClassSession.class_id,
+            le.status == "planificada",
+            e.class_date == ClassSession.session_date,
+            e.deleted_at.is_(None),
+            e.accepted_at.is_not(None),
+        )
+    )
+
+
 _SUMMARY = (
     ClassSession.id,
     ClassSession.session_date,
@@ -264,6 +296,17 @@ _SUMMARY = (
     ClassSession.scheduled_end_at,
     ClassSession.topic,
     ClassSession.status,
+    lifecycle.deadline().label("start_deadline"),
+    lifecycle.missed().label("missed"),
+    ClassSession.end_source,
+    ClassSession.attendance_taken_at.is_not(None).label("attendance_taken"),
+    _planned_entry().exists().label("has_plan"),
+    _planned_entry()
+    .where(SessionOutlineEntry.planned_evidence_id.is_not(None))
+    .exists()
+    .label("plan_has_evidence"),
+    ClassSession.plan_done,
+    ClassSession.evidence_done,
 )
 
 

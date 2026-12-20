@@ -433,6 +433,7 @@ def load(conn: Connection) -> None:
                 "scheduled_start_at": dt.datetime.fromisoformat("2026-05-18T13:00:00+00:00"),
                 "scheduled_end_at": dt.datetime.fromisoformat("2026-05-18T14:30:00+00:00"),
                 "actual_start_at": dt.datetime.fromisoformat("2026-05-18T13:02:00+00:00"),
+                "actual_end_at": dt.datetime.fromisoformat("2026-05-18T14:30:00+00:00"),
                 "status": "completed",
                 "started_by_id": U("a0000000-0000-4000-8000-000000000011"),
             },

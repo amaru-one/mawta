@@ -67,6 +67,7 @@ def _load_notes(conn: Connection) -> None:
                 "session_date": dt.date.fromisoformat("2026-04-10"),
                 "scheduled_start_at": dt.datetime.fromisoformat("2026-04-10T13:00:00+00:00"),
                 "scheduled_end_at": dt.datetime.fromisoformat("2026-04-10T14:30:00+00:00"),
+                "actual_end_at": dt.datetime.fromisoformat("2026-04-10T14:30:00+00:00"),
                 "actual_start_at": dt.datetime.fromisoformat("2026-04-10T13:02:00+00:00"),
                 "status": "completed",
                 "started_by_id": FX.teacher_quispe,

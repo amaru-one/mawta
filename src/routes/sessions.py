@@ -2,7 +2,10 @@
 
 import os
 from pathlib import Path
+from typing import Any
+from uuid import UUID
 
+from sqlalchemy.ext.asyncio import AsyncConnection
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -13,6 +16,7 @@ from errors import AppError, bad_request, conflict, unprocessable
 from repo import events as events_repo
 from repo import jobs as jobs_repo
 from repo import redaction as redaction_repo
+from repo import session_lifecycle as lifecycle
 from repo import sessions as repo
 from web import (
     api_of,
@@ -31,18 +35,171 @@ MAX_DURATION_MS = 60_000  # voice notes are capped at 1 minute
 INT32_MAX = 2**31 - 1
 
 
+def lifecycle_view(s: dict[str, Any]) -> dict[str, Any]:
+    """The lifecycle fields of a session as the API returns them."""
+    return {
+        "status": s["status"],
+        "scheduled_start_at": s["scheduled_start_at"],
+        "scheduled_end_at": s["scheduled_end_at"],
+        "start_deadline": s["start_deadline"],
+        "actual_start_at": s["actual_start_at"],
+        "actual_end_at": s["actual_end_at"],
+        "end_source": s["end_source"],
+        "can_start": s["can_start"],
+        "missed": s["missed"],
+        "term_closed": s["term_closed"],
+        "attendance_pending": s["status"] == domain.SESSION_COMPLETED
+        and s["attendance_taken_at"] is None,
+        "plan_done": s["plan_done"],
+        "evidence_done": s["evidence_done"],
+        "end_note": s["end_note"],
+    }
+
+
+def _refused(refusal: tuple[str, str] | None) -> None:
+    if refusal is not None:
+        raise AppError(409, *refusal)
+
+
+async def _require_recordable(conn: AsyncConnection, session_id: UUID) -> dict[str, Any]:
+    """Nothing is recorded on a session that has not started, a forgotten one, or one whose
+    term is closed."""
+    s = await lifecycle.state(conn, session_id)
+    _refused(lifecycle.record_refusal(s))
+    return s
+
+
+async def _check_plan_marks(
+    conn: AsyncConnection, s: dict[str, Any], plan_done: bool | None, evidence_done: bool | None
+) -> None:
+    """A plan mark needs a planned session on the date, and an evidence mark its evidence."""
+    if plan_done is None and evidence_done is None:
+        return
+    plan = await lifecycle.planned_session(conn, s["class_id"], s["session_date"])
+    if plan is None:
+        raise AppError(422, "no_planned_session", "no hay sesión planificada para esta fecha")
+    if evidence_done is not None and plan["evidence"] is None:
+        raise AppError(422, "no_planned_evidence", "la sesión planificada no tiene evidencia")
+
+
 async def handle_session_start(request: Request) -> Response:
+    """Start the class, or resume it the same day, until 30 minutes after its scheduled end.
+    Starting a session already in progress changes nothing. Queues the automatic close."""
     api, ctx = api_of(request), ctx_of(request)
     session_id = path_uuid(request, "sessionID")
     async with api.db.user_tx(ctx) as conn:
         await authz.require_session_access(conn, ctx, session_id)
         assert ctx.teacher_id is not None
-        if not await repo.start_session(conn, session_id, ctx.teacher_id):
-            raise conflict("session cannot be started from its current state")
+        s = await lifecycle.state(conn, session_id)
+        _refused(lifecycle.start_refusal(s))
+        if s["status"] != domain.SESSION_IN_PROGRESS:
+            if not await lifecycle.start(conn, session_id, ctx.teacher_id):
+                raise conflict("session cannot be started from its current state")
+            await jobs_repo.enqueue_job(
+                conn,
+                domain.JOB_KIND_SESSION_AUTOCLOSE,
+                2,
+                {"session_id": str(session_id)},
+                f"{domain.JOB_KIND_SESSION_AUTOCLOSE}:{session_id}",
+                run_after=s["start_deadline"],
+            )
+            resumed = s["status"] == domain.SESSION_COMPLETED
+            await events_repo.log_event(
+                conn,
+                "session.resumed" if resumed else "session.started",
+                "class_session",
+                session_id,
+                class_id=s["class_id"],
+                session_id=session_id,
+            )
+            s = await lifecycle.state(conn, session_id)
+    return write_json(lifecycle_view(s))
+
+
+async def handle_session_end(request: Request) -> Response:
+    """The teacher ends the class: only in progress, and with every roster student marked.
+    Optionally marks the plan, leaves a note and, with no planned session, names the topic."""
+    api, ctx = api_of(request), ctx_of(request)
+    session_id = path_uuid(request, "sessionID")
+    req = await read_body(
+        request,
+        {
+            "plan_done": bool | None,
+            "evidence_done": bool | None,
+            "note": str | None,
+            "topic": str | None,
+        },
+    )
+    async with api.db.user_tx(ctx) as conn:
+        await authz.require_session_access(conn, ctx, session_id)
+        assert ctx.teacher_id is not None
+        s = await lifecycle.state(conn, session_id)
+        if s["status"] != domain.SESSION_IN_PROGRESS:
+            raise AppError(409, "session_not_in_progress", "solo se termina una clase en curso")
+        marked, expected = await lifecycle.attendance_counts(conn, session_id)
+        if marked < expected:
+            raise AppError(
+                409,
+                "attendance_incomplete",
+                f"faltan {expected - marked} de {expected} alumnos por marcar asistencia",
+            )
+        await _check_plan_marks(conn, s, req["plan_done"], req["evidence_done"])
+        if not await lifecycle.end(
+            conn,
+            session_id,
+            ctx.teacher_id,
+            req["plan_done"],
+            req["evidence_done"],
+            req["note"],
+            req["topic"],
+        ):
+            raise conflict("session cannot be ended from its current state")
+        await repo.maybe_stamp_attendance_taken(conn, session_id, ctx.teacher_id)
         await events_repo.log_event(
-            conn, "session.started", "class_session", session_id, session_id=session_id
+            conn,
+            "session.ended",
+            "class_session",
+            session_id,
+            {"plan_done": req["plan_done"], "evidence_done": req["evidence_done"]},
+            class_id=s["class_id"],
+            session_id=session_id,
         )
-    return write_json({"status": domain.SESSION_IN_PROGRESS})
+        s = await lifecycle.state(conn, session_id)
+    return write_json(lifecycle_view(s))
+
+
+async def handle_plan_progress(request: Request) -> Response:
+    """Mark what was done of the planned session, or correct it: while the class is in
+    progress, and after it ends until its term closes. A null field is left as it is."""
+    api, ctx = api_of(request), ctx_of(request)
+    session_id = path_uuid(request, "sessionID")
+    req = await read_body(
+        request, {"plan_done": bool | None, "evidence_done": bool | None, "note": str | None}
+    )
+    async with api.db.user_tx(ctx) as conn:
+        await authz.require_session_access(conn, ctx, session_id)
+        s = await _require_recordable(conn, session_id)
+        await _check_plan_marks(conn, s, req["plan_done"], req["evidence_done"])
+        await lifecycle.set_plan_progress(
+            conn, session_id, req["plan_done"], req["evidence_done"], req["note"]
+        )
+        await events_repo.log_event(
+            conn,
+            "session.plan_marked",
+            "class_session",
+            session_id,
+            {"plan_done": req["plan_done"], "evidence_done": req["evidence_done"]},
+            class_id=s["class_id"],
+            session_id=session_id,
+        )
+        s = await lifecycle.state(conn, session_id)
+    return write_json(
+        {
+            "plan_done": s["plan_done"],
+            "evidence_done": s["evidence_done"],
+            "end_note": s["end_note"],
+        }
+    )
 
 
 async def handle_session_roster(request: Request) -> Response:
@@ -52,6 +209,9 @@ async def handle_session_roster(request: Request) -> Response:
     async with api.db.user_tx(ctx) as conn:
         await authz.require_session_access(conn, ctx, session_id)
         header = await repo.get_session_header(conn, session_id)
+        s = await lifecycle.state(conn, session_id)
+        header.update(lifecycle_view(s))
+        header["plan"] = await lifecycle.planned_session(conn, s["class_id"], s["session_date"])
         session_date = parse_date(header["session_date"])
         roster, student_ids = await repo.get_session_roster(
             conn, session_id, header["class_id"], session_date, q
@@ -73,6 +233,7 @@ async def handle_attendance_upsert(request: Request) -> Response:
     async with api.db.user_tx(ctx) as conn:
         guard_class_id = await authz.require_session_access(conn, ctx, session_id)
         await authz.require_student_on_roster(conn, ctx, guard_class_id, student_id)
+        await _require_recordable(conn, session_id)
         assert ctx.teacher_id is not None
         await repo.upsert_attendance(
             conn,
@@ -103,6 +264,7 @@ async def handle_mark_all_present(request: Request) -> Response:
     session_id = path_uuid(request, "sessionID")
     async with api.db.user_tx(ctx) as conn:
         await authz.require_session_access(conn, ctx, session_id)
+        await _require_recordable(conn, session_id)
         class_id, session_date = await repo.get_session_meta(conn, session_id)
         assert ctx.teacher_id is not None
         marked = await repo.mark_all_present(
@@ -124,6 +286,11 @@ async def handle_create_voice_note(request: Request) -> Response:
     api, ctx = api_of(request), ctx_of(request)
     session_id = path_uuid(request, "sessionID")
     student_id = path_uuid(request, "studentID")
+    # Refused before the audio is read and transcoded: nothing is recorded on a class that has
+    # not started (the check runs again with the insert).
+    async with api.db.user_tx(ctx) as conn:
+        await authz.require_session_access(conn, ctx, session_id)
+        await _require_recordable(conn, session_id)
 
     duration_ms = 0
     audio = b""
@@ -168,6 +335,7 @@ async def handle_create_voice_note(request: Request) -> Response:
     async with api.db.user_tx(ctx) as conn:
         guard_class_id = await authz.require_session_access(conn, ctx, session_id)
         await authz.require_student_on_roster(conn, ctx, guard_class_id, student_id)
+        await _require_recordable(conn, session_id)
         class_id, _ = await repo.get_session_meta(conn, session_id)
         assert ctx.teacher_id is not None
         voice_note_id = await repo.create_voice_note(
