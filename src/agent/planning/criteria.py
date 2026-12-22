@@ -33,8 +33,7 @@ class _State:
 
 CRITERIA_TOOL = Tool(
     name="proponer_criterios",
-    description="Registra los criterios de evaluación propuestos para las capacidades que todavía "
-    "no tienen criterio.",
+    description="Record the proposed assessment criteria for capabilities that do not yet have a criterion.",
     properties={
         "criteria": {
             "type": "array",
@@ -43,13 +42,12 @@ CRITERIA_TOOL = Tool(
                 "properties": {
                     "description": {
                         "type": "string",
-                        "description": "El criterio: una oración en tercera persona que empieza "
-                        "con un verbo en presente.",
+                        "description": "The criterion: one sentence in third person starting with a present-tense verb.",
                     },
                     "capability_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Ids de las capacidades que mira el criterio.",
+                        "description": "IDs of the capabilities assessed by the criterion.",
                     },
                 },
                 "required": ["description", "capability_ids"],
@@ -76,27 +74,24 @@ def existing_criteria(exp: dict[str, Any], competency_id: UUID) -> list[str]:
 
 
 def cycle_label(cycle: str | None) -> str:
-    """ "ciclo_vi" -> "ciclo VI"."""
+    """Render a stored cycle code for the model, e.g. "ciclo_vi" as "cycle VI"."""
     if cycle is None:
-        return "ciclo"
+        return "cycle"
     if not cycle.startswith("ciclo_"):
         return cycle
-    return "ciclo " + cycle.removeprefix("ciclo_").upper()
+    return "cycle " + cycle.removeprefix("ciclo_").upper()
 
 
 def deref(text: str | None) -> str:
-    return "(sin situación redactada)" if text is None else text
+    return "(no situation written)" if text is None else text
 
 
 def context_line(text: str | None) -> str:
     """The teacher's event or context for a planning prompt. When there is none it says so
     outright, so the agent has no room to invent an event."""
     if text is not None and text.strip():
-        return "Contexto del docente: " + text.strip() + "\n"
-    return (
-        "Contexto del docente: ninguno. No incluyas ningún evento, feria, aniversario, "
-        "campaña ni actividad social.\n"
-    )
+        return "<teacher_context>\n" + text.strip() + "\n</teacher_context>\n"
+    return "The teacher provided no context. Do not include any event, fair, anniversary, campaign, or social activity.\n"
 
 
 async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
@@ -129,35 +124,34 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
 
     grade = cur["grade"]
     lines = [
-        f"Experiencia: {exp['title']}",
-        f"Situación: {deref(exp['situation_text'])}",
+        f"Experience: {exp['title']}",
+        f"Situation: {deref(exp['situation_text'])}",
         context_line(exp["context_text"]).rstrip("\n"),
-        f"Competencia: {comp_name}",
+        f"Competency: {comp_name}",
         "",
-        "Capacidades:",
+        "Capabilities:",
     ]
     for cap in comp["capabilities"]:
-        mark = "ya tiene criterio" if cap["id"] in covered else "SIN CRITERIO"
+        mark = "has a criterion" if cap["id"] in covered else "NO CRITERION"
         lines.append(f"- id={cap['id']} {cap['name']} ({mark})")
     lines += [
         "",
-        f"Estándar de aprendizaje, nivel esperado al final del {cycle_label(grade['cycle'])}:",
+        f"Learning standard, expected level at the end of {cycle_label(grade['cycle'])}:",
         comp["standard"]["text"],
     ]
     if comp["performances"]:
         if comp["performances"][0]["en_proceso"]:
-            lines += ["", f"El grado {grade['code']} está en proceso hacia ese nivel."]
+            lines += ["", f"Grade {grade['code']} is developing toward that level (en proceso)."]
         else:
-            lines += ["", f"El grado {grade['code']} alcanza ese nivel."]
+            lines += ["", f"Grade {grade['code']} reaches that level (logra)."]
         lines += [
             "",
-            f"Desempeños del grado {grade['code']} (solo para calibrar la exigencia del grado; "
-            "no los cites):",
+            f"Grade {grade['code']} performances (use only to calibrate difficulty; do not quote them):",
         ]
         lines += [f"- {p['text']}" for p in comp["performances"]]
     existing = existing_criteria(exp, competency_id)
     if existing:
-        lines += ["", "Criterios que ya existen para esta competencia (no los repitas):"]
+        lines += ["", "Existing criteria for this competency (do not repeat them):"]
         lines += [f"- {d}" for d in existing]
     return Prepared(
         spec=Spec(

@@ -1,11 +1,11 @@
-Tarea: propón criterios de evaluación para UNA competencia de la experiencia, solo para las capacidades que todavía no tienen criterio.
+Task: propose assessment criteria for ONE competency in the experience, only for capabilities that do not yet have a criterion.
 
-Cómo hacerlo:
-- Cada criterio aterriza el estándar del nivel esperado del ciclo en la situación de la experiencia: dice qué hará el estudiante, con qué y en qué contexto de la situación. Debe ser observable en una evidencia.
-- Toma de cada capacidad la parte del estándar que le corresponde (por ejemplo: traducir, expresar su comprensión, seleccionar estrategias, plantear afirmaciones).
-- Ajusta la exigencia al grado: usa los desempeños del grado solo para calibrar qué tan complejo es lo que se espera. No los cites ni los copies.
-- Redáctalo en tercera persona, empezando con un verbo en presente (por ejemplo: "Representa…", "Explica…", "Propone…"). Una sola oración, de 15 a 35 palabras.
-- Cada criterio cita una o más capacidades de la competencia (capability_ids). Al menos una de sus capacidades debe estar entre las que no tienen criterio.
-- Entre todos tus criterios cubre todas las capacidades sin criterio. Puedes cubrir varias capacidades con un mismo criterio si el estándar las integra de forma natural.
-- Propón como máximo un criterio por cada capacidad sin criterio: pocos criterios bien elegidos.
-- No repitas criterios que ya existen.
+How to do it:
+- Ground each criterion in the expected cycle standard and the experience situation. State what the student will do, with what, and in what context. It must be observable in evidence.
+- For each capability, use the corresponding part of the standard (for example, translating, expressing understanding, selecting strategies, or making claims).
+- Calibrate difficulty to the grade using grade performances only to determine the expected complexity. Do not cite or copy them.
+- Write in third person, beginning with a present-tense verb (such as "Representa", "Explica", or "Propone"). Use one sentence of 15 to 35 words in Peruvian Spanish.
+- Each criterion references one or more capabilities of the competency (capability_ids). At least one must be among those without a criterion.
+- Across all criteria, cover every capability without a criterion. A single criterion may cover several capabilities when the standard naturally integrates them.
+- Propose at most one criterion per uncovered capability. Prefer a few well-chosen criteria.
+- Do not repeat existing criteria.

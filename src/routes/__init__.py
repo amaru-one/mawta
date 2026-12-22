@@ -38,6 +38,8 @@ def _teacher_routes() -> list[tuple[str, str, Handler]]:
         ("POST", "/classes/{classID}/assessments", evidences.handle_create_assessment),
         ("POST", "/assessments/{assessmentID}/delete", evidences.handle_delete_assessment),
         ("POST", "/sessions/{sessionID}/start", sessions.handle_session_start),
+        ("POST", "/sessions/{sessionID}/end", sessions.handle_session_end),
+        ("PUT", "/sessions/{sessionID}/plan-progress", sessions.handle_plan_progress),
         ("GET", "/sessions/{sessionID}", sessions.handle_session_roster),
         (
             "PUT",

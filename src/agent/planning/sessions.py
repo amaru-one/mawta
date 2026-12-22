@@ -32,8 +32,7 @@ class _State:
 
 SESSIONS_TOOL = Tool(
     name="proponer_sesiones",
-    description="Registra el esquema ligero de sesiones propuesto para las fechas de clase sin "
-    "sesión.",
+    description="Record the proposed light session outline for class dates without a session.",
     properties={
         "sessions": {
             "type": "array",
@@ -42,21 +41,19 @@ SESSIONS_TOOL = Tool(
                 "properties": {
                     "date": {
                         "type": "string",
-                        "description": "Una de las fechas vacías, YYYY-MM-DD.",
+                        "description": "One of the empty dates, YYYY-MM-DD.",
                     },
                     "title": {
                         "type": "string",
-                        "description": "Título corto de la sesión (máximo 8 palabras).",
+                        "description": "Short session title in Peruvian Spanish (maximum 8 words).",
                     },
                     "topics": {
                         "type": "string",
-                        "description": "Temas de la sesión, en una línea.",
+                        "description": "Session topics in one line, in Peruvian Spanish.",
                     },
                     "planned_evidence_id": {
                         "type": "string",
-                        "description": "Id (uuid) de la evidencia que se recoge en esta sesión, "
-                        "copiado de la lista de evidencias sin sesión; cadena vacía si la sesión "
-                        "no lleva evidencia.",
+                        "description": "UUID of the evidence collected in this session, copied from the unassigned evidence list. Use an empty string if the session has no evidence.",
                     },
                 },
                 "required": ["date", "title", "topics", "planned_evidence_id"],
@@ -67,7 +64,7 @@ SESSIONS_TOOL = Tool(
 )
 
 # Indexed by isoweekday() % 7: Sunday is 0.
-WEEKDAYS = ("domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado")
+WEEKDAYS = ("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
 
 
 def empty_dates(exp: dict[str, Any]) -> list[str]:
@@ -87,24 +84,24 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
     performances = {p["id"]: p["text"] for c in cur["competencies"] for p in c["performances"]}
 
     lines = [
-        f"Experiencia: {exp['title']} (del {exp['starts_on']} al {exp['ends_on']})",
-        f"Situación: {deref(exp['situation_text'])}",
+        f"Experience: {exp['title']} ({exp['starts_on']} to {exp['ends_on']})",
+        f"Situation: {deref(exp['situation_text'])}",
         context_line(exp["context_text"]),
-        "Criterios de la experiencia, con su desempeño cuando lo tienen (fuente de los temas):",
+        "Experience criteria and their associated performances, when available (source of topics):",
     ]
     for c in exp["criteria"]:
         line = f"- {c['description']}"
         if c["performance_id"] is not None and performances.get(c["performance_id"]):
-            line += f" — desempeño: {performances[c['performance_id']]}"
+            line += f" — performance: {performances[c['performance_id']]}"
         lines.append(line)
     if exp["sessions"]:
-        lines += ["", "Sesiones que ya existen (no las cambies):"]
+        lines += ["", "Existing sessions (do not change them):"]
         lines += [f"- {s['date']}: {s['title']}" for s in exp["sessions"]]
     unplaced = [e for e in exp["evidences"] if e["session_date"] is None]
     if unplaced:
-        lines += ["", "Evidencias sin sesión (ubícalas):"]
+        lines += ["", "Unassigned evidence (place it in sessions):"]
         lines += [f"- id={e['id']} {e['name']} ({e['kind']})" for e in unplaced]
-    lines += ["", "Fechas de clase vacías (propón una sesión para cada una):"]
+    lines += ["", "Class dates without sessions (propose one session for each):"]
     for d in empty:
         weekday = WEEKDAYS[date.fromisoformat(d).isoweekday() % 7]
         lines.append(f"- {d} ({weekday})")

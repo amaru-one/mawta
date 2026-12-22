@@ -34,34 +34,34 @@ def _tool_for_mode(mode: str) -> Tool:
     if mode == "alternative":
         return Tool(
             name="proponer_situacion_alternativa",
-            description="Reescribe únicamente la situación significativa según lo que pidió el docente.",
+            description="Rewrite only the meaningful situation according to the teacher’s request.",
             properties={
                 "situation_text": {
                     "type": "string",
-                    "description": "La situación alternativa, conservando los saltos de párrafo cuando ayuden a leerla.",
+                    "description": "The alternative situation, preserving paragraph breaks when they improve readability.",
                 }
             },
             required=["situation_text"],
         )
     return Tool(
         name="proponer_experiencia",
-        description="Propone una experiencia de aprendizaje para que el docente la revise.",
+        description="Propose a learning experience for the teacher to review.",
         properties={
             "title": {
                 "type": "string",
-                "description": "Título corto de la experiencia (máximo 8 palabras).",
+                "description": "Short experience title (maximum 8 words).",
             },
             "situation_text": {
                 "type": "string",
-                "description": "Situación significativa de 3 a 6 oraciones, con una o dos preguntas retadoras al final.",
+                "description": "Meaningful situation in 3 to 6 sentences, ending with one or two challenging questions.",
             },
             "competency_ids": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Ids de las competencias curriculares que la experiencia permite desarrollar.",
+                "description": "IDs of the curriculum competencies developed by the experience.",
             },
-            "starts_on": {"type": "string", "description": "Primer día, formato YYYY-MM-DD."},
-            "ends_on": {"type": "string", "description": "Último día, formato YYYY-MM-DD."},
+            "starts_on": {"type": "string", "description": "First day, in YYYY-MM-DD format."},
+            "ends_on": {"type": "string", "description": "Last day, in YYYY-MM-DD format."},
         },
         required=["title", "situation_text", "competency_ids", "starts_on", "ends_on"],
     )
@@ -186,7 +186,7 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
     else:
         pr += [
             "",
-            "Mode: learning experience proposal. Follow the experience.md instructions. Do not ask follow-up questions.",
+            "Mode: learning experience proposal. Propose the experience using the provided curriculum and inputs. Do not ask follow-up questions.",
         ]
     return Prepared(
         spec=Spec(

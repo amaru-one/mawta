@@ -9,6 +9,14 @@ SESSION_COMPLETED = "completed"
 SESSION_CANCELLED = "cancelled"
 SESSION_RESCHEDULED = "rescheduled"
 
+# class_sessions.end_source
+END_SOURCE_TEACHER = "teacher"
+END_SOURCE_AUTO = "auto"
+
+# Minutes after a session's scheduled end during which it can still be started (or resumed),
+# and after which one left in progress is closed automatically.
+SESSION_GRACE_MINUTES = 30
+
 # scores.status
 SCORE_GRADED = "graded"
 SCORE_EXCUSED = "excused"
@@ -61,6 +69,7 @@ CONCLUSION_FINAL = "final"
 JOB_KIND_VOICE_NOTE_TRANSCRIBE = "voice_note.transcribe"
 JOB_KIND_VOICE_NOTE_EMBED = "voice_note.embed"
 JOB_KIND_AGENT_GENERATE = "agent.generate"
+JOB_KIND_SESSION_AUTOCLOSE = "session.autoclose"
 
 # memberships.role and user_sessions.role
 ROLE_TEACHER = "teacher"

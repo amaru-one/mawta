@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import Date, cast, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+import domain
 from db import fetch_all, fetch_required, scalar
 from mawta_schema.tables import (
     Assessment,
@@ -21,6 +22,7 @@ from mawta_schema.tables import (
     Teacher,
     VoiceNote,
 )
+from repo import session_lifecycle as lifecycle
 from repo.roster import roster_as_of
 
 
@@ -61,6 +63,8 @@ async def get_profile(
         "top_stats": {"classes": 0, "students": 0, "weekly_hours": 0.0},
         "activity": {
             "clases_dictadas": 0,
+            "clases_cerradas_automaticamente": 0,
+            "clases_olvidadas": 0,
             "asistencias_registradas": 0,
             "asistencias_esperadas": 0,
             "notas_de_voz": 0,
@@ -127,19 +131,32 @@ async def get_profile(
         sessions = await fetch_required(
             conn,
             select(
-                func.count().label("taught"),
+                func.count().filter(ClassSession.status == "completed").label("taught"),
                 func.count()
-                .filter(ClassSession.attendance_taken_at.is_not(None))
+                .filter(
+                    ClassSession.status == "completed",
+                    ClassSession.attendance_taken_at.is_not(None),
+                )
                 .label("registered"),
+                func.count()
+                .filter(
+                    ClassSession.status == "completed",
+                    ClassSession.end_source == domain.END_SOURCE_AUTO,
+                )
+                .label("autoclosed"),
+                func.count().filter(lifecycle.missed()).label("missed"),
             ).where(
                 ClassSession.class_id.in_(class_ids),
                 ClassSession.term_id == term["id"],
-                ClassSession.status == "completed",
                 ClassSession.deleted_at.is_(None),
             ),
         )
         activity = resp["activity"]
+        # A class counts as taught once it ended, by the teacher or by the automatic close; a
+        # forgotten one (never started in time) does not.
         activity["clases_dictadas"] = sessions["taught"]
+        activity["clases_cerradas_automaticamente"] = sessions["autoclosed"]
+        activity["clases_olvidadas"] = sessions["missed"]
         activity["asistencias_registradas"] = sessions["registered"]
         activity["asistencias_esperadas"] = sessions["taught"]
         activity["notas_de_voz"] = await scalar(

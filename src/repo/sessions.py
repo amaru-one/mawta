@@ -19,7 +19,6 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-import domain
 from db import fetch_all, fetch_required, scalar
 from errors import NotFound
 from mawta_schema.tables import (
@@ -76,24 +75,6 @@ def _on_date(d: date | SQLColumnExpression[date]):
         or_(SectionMembership.left_on.is_(None), SectionMembership.left_on > d),
         SectionMembership.deleted_at.is_(None),
     )
-
-
-async def start_session(conn: AsyncConnection, session_id: UUID, teacher_id: UUID) -> bool:
-    """Move a scheduled session to in progress. False when it was not scheduled."""
-    result = await conn.execute(
-        update(ClassSession)
-        .where(
-            ClassSession.id == session_id,
-            ClassSession.status == domain.SESSION_SCHEDULED,
-            ClassSession.deleted_at.is_(None),
-        )
-        .values(
-            status=domain.SESSION_IN_PROGRESS,
-            actual_start_at=func.now(),
-            started_by_id=teacher_id,
-        )
-    )
-    return result.rowcount > 0
 
 
 async def get_session_roster(

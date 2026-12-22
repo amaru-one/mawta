@@ -31,8 +31,7 @@ class _State:
 
 EVIDENCES_TOOL = Tool(
     name="proponer_evidencias",
-    description="Registra las evidencias propuestas para observar los criterios que todavía no "
-    "tienen evidencia.",
+    description="Record proposed evidence for criteria that do not yet have evidence.",
     properties={
         "evidences": {
             "type": "array",
@@ -41,7 +40,7 @@ EVIDENCES_TOOL = Tool(
                 "properties": {
                     "name": {
                         "type": "string",
-                        "description": "Nombre corto y concreto de la evidencia.",
+                        "description": "Short, concrete evidence name in Peruvian Spanish.",
                     },
                     "kind": {
                         "type": "string",
@@ -50,7 +49,7 @@ EVIDENCES_TOOL = Tool(
                     "criterion_ids": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Ids de los criterios que observa.",
+                        "description": "IDs of the criteria observed by this evidence.",
                     },
                 },
                 "required": ["name", "kind", "criterion_ids"],
@@ -80,18 +79,18 @@ async def prepare(conn: AsyncConnection, gen: dict[str, Any]) -> Prepared:
 
     competency = {c["id"]: c["name"] for c in exp["competencies"]}
     lines = [
-        f"Experiencia: {exp['title']}",
-        f"Situación: {deref(exp['situation_text'])}",
+        f"Experience: {exp['title']}",
+        f"Situation: {deref(exp['situation_text'])}",
         context_line(exp["context_text"]),
-        "Criterios de la experiencia:",
+        "Experience criteria:",
     ]
     for c in exp["criteria"]:
-        mark = "ya tiene evidencia" if c["id"] in observed else "SIN EVIDENCIA"
+        mark = "has evidence" if c["id"] in observed else "NO EVIDENCE"
         lines.append(
             f"- id={c['id']} [{competency.get(c['competency_id'], '')}] {c['description']} ({mark})"
         )
     if exp["evidences"]:
-        lines += ["", "Evidencias que ya existen (no las repitas):"]
+        lines += ["", "Existing evidence (do not repeat it):"]
         lines += [f"- {e['name']} ({e['kind']})" for e in exp["evidences"]]
     return Prepared(
         spec=Spec(
