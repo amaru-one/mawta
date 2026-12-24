@@ -170,9 +170,9 @@ def test_list_numbering_and_agenda_times_are_not_data():
 
 
 def test_the_360_of_the_dossier_view_is_a_name_not_a_figure():
-    # base-brenda closes with «¿Quieres ver su ficha integral 360°…?»: no number to check there.
+    # base-fiorella closes with «¿Quieres ver su ficha integral 360°…?»: no number to check there.
     answer = (
-        "Brenda tiene 61 alumnos con C. ¿Quieres ver su ficha integral 360° o sus notas de voz?"
+        "Fiorella tiene 61 alumnos con C. ¿Quieres ver su ficha integral 360° o sus notas de voz?"
     )
     result = numbers_check(answer)
     assert result.passed, result.detail
