@@ -100,18 +100,19 @@ flowchart LR
     ui["Web app<br/>SvelteKit · Svelte 5"] -->|"REST and SSE<br/>(same origin, session cookie)"| app
     subgraph app ["mawta: one service per school"]
         api["API<br/>Starlette"]
-        worker["Job worker<br/>planning · conclusions · name sweep"]
-        chat["Director chat<br/>LangGraph"]
+        worker["Job worker<br/>agents: planning · conclusions · name sweep<br/>voice notes: transcription · embeddings<br/>automatic close of class sessions"]
+        chat["Director chat<br/>LangGraph: agent and tools<br/>router and verifier (optional)"]
     end
     app -->|"SQLAlchemy Core"| db[("PostgreSQL<br/>one database per school")]
     worker --> llm{{"OpenAI-compatible API"}}
     chat --> llm
     llm --> local["Local: Ollama / vLLM"]
     llm --> openrouter["OpenRouter"]
+    worker -->|"transcription, always"| openrouter
 ```
 
 - **One school, one database.** No row names its school: the `school` table holds exactly one
-  row. A `pg_dump` backs up a whole school, the chat's memory included.
+  row. A `pg_dump` backs up a whole school, the chat's memory and the voice notes' audio included.
 - **One process.** The API, the worker and the chat run in the same service and share the
   session cookie. A director's chat is just another route under `/api/v1/chat/`.
 - **The chat's boundary is in the database.** The chat's tools run their SQL as the role
@@ -127,15 +128,18 @@ flowchart LR
 
 | Path | What is inside |
 |---|---|
-| `src/main.py`, `web.py`, `settings.py`, `db.py`, `errors.py`, `applog.py` | App factory, configuration, transactions and logging |
+| `src/main.py`, `web.py`, `settings.py`, `db.py`, `errors.py`, `applog.py`, `domain.py`, `jsonutil.py` | App factory, configuration, transactions, logging, the schema's constants and the JSON encoding |
 | `src/routes/`, `src/repo/` | HTTP handlers, and their queries in SQLAlchemy Core (one module per area) |
 | `src/auth/`, `src/authz.py` | Sessions, and the guards for each class and role |
 | `src/agent/`, `src/worker/`, `src/stt.py`, `src/media.py` | The agents, the Postgres-backed job queue, speech-to-text and ffmpeg |
-| `src/chat/` | The director chat: graph, tools, SSE protocol, routes ([docs/director-chat.md](docs/director-chat.md)) |
+| `src/chat/` | The director chat: graph, tools, router, verifier, SSE protocol and routes, with their own queries ([docs/director-chat.md](docs/director-chat.md)). Its evaluation is in `src/chat/eval/` |
 | `src/mawta_schema/` | The database schema in Python |
 | `migrations/` | Alembic |
-| `src/onboarding/`, `src/curriculum/`, `src/cli/`, `onboarding/` | The school installer, the CNEB catalog (data), the `onboard` and `useradd` commands, and the onboarding template |
+| `src/onboarding/`, `src/curriculum/`, `onboarding/` | The school installer, the CNEB catalog (data) and the onboarding template |
+| `src/cli/` | The commands: `onboard`, `useradd`, `embed-notes`, `chat-eval` and `chat-review` |
 | `tests/` | pytest against a real Postgres: the API, `tests/chat/` and `tests/schema/` |
+| `docs/` | The guides: local setup, onboarding, the schema, the director chat and the conclusions API |
+| `.github/workflows/` | CI on every pull request, and the release of `main` |
 
 The web app, the deployment and the demo school live in their own repositories, which are not public
 today. What is open here is the whole backend, and its API works without them.
