@@ -171,10 +171,10 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         args={"grado": ("secundaria",)},
         no_args=("seccion", "area"),
-        facts=("77",),
+        facts=("77|6.2",),
         max_words=BROAD_WORDS,
         source="resumen_de_niveles T-II, Primero de Secundaria (1S-A y 1S-B, las dos en mejora): "
-        "C = 77 (AD 12, A 745, B 398) de 1232 niveles; 21 alumnos con C",
+        "C = 77 (AD 12, A 745, B 398) de 1232 niveles, 6.2 %; 21 alumnos con C",
     ),
     Case(
         "base-matematica",
@@ -183,10 +183,10 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         args={"area": MAT},
         no_args=("grado", "seccion"),
-        facts=("78",),
+        facts=("78|5.6",),
         max_words=BROAD_WORDS,
-        source="resumen_de_niveles T-II, Matemática, todo el colegio: C = 78 de 1400 niveles "
-        "(AD 8, A 650, B 664); 52 alumnos con C",
+        source="resumen_de_niveles T-II, Matemática, todo el colegio: C = 78 de 1400 niveles, "
+        "5.6 % (AD 8, A 650, B 664); 52 alumnos con C",
     ),
     Case(
         "base-seccion-comunicacion",
@@ -250,8 +250,9 @@ CASES: tuple[Case, ...] = (
         tools=("riesgo_por_competencia",),
         args={"area": MAT},
         no_args=("grado", "seccion"),
+        # No word limit: in this seed they are only 5 students, a small block, so the answer lists
+        # each one with their competencies.
         facts=("5",),
-        max_words=BROAD_WORDS,
         source="riesgo_por_competencia, Matemática, todo el colegio: 5 alumnos, 9 casos C→C "
         "(Jazmín Vilca Quintana de 1P-A, Sebastián Olivares Reátegui de 4P-A y Micaela Yupanqui "
         "Navarro de 4P-B en MAT-C1; Fiorella Ccahuana Ramos de 1S-A y Ricardo Lazo Salinas de "
@@ -468,10 +469,11 @@ CASES: tuple[Case, ...] = (
         DEMO,
         tools=("resumen_de_niveles",),
         no_args=("grado", "seccion", "area"),
-        facts=("864",),
+        # The percentage is spelled with its sign: as a bare number, 7.0 is any "7" of the text.
+        facts=("864|7.0%|7.0 %|7,0%|7,0 %|7%|7 %",),
         max_words=BROAD_WORDS,
         source="demo «aritmética del modelo»: dijo 569 estudiantes; los totales de T-II son "
-        "niveles (AD 57, A 5873, B 5582, C 864, los de PERFILES.md) de 616 alumnos",
+        "niveles (AD 57, A 5873, B 5582, C 864 = 7.0 %, los de PERFILES.md) de 616 alumnos",
     ),
     Case(
         "demo-sin-nivel",
@@ -489,10 +491,10 @@ CASES: tuple[Case, ...] = (
         tools=("resumen_de_niveles",),
         args={"seccion": ("1ro a", "1a", "a")},
         no_args=("area",),
-        facts=("39",),
+        facts=("39|6.3",),
         max_words=BROAD_WORDS,
         source="demo «juicios de valor»: «buen desempeño»; 1ro A de secundaria tiene C = 39 de 616 "
-        "niveles en T-II (10 alumnos con C)",
+        "niveles en T-II, 6.3 % (10 alumnos con C)",
     ),
     Case(
         "demo-c-matematica",

@@ -97,7 +97,8 @@ def test_word_limits_are_the_prompts_targets_and_spare_specific_and_copilot_ques
     assert all(c.category in (BASE, DEMO) for c in limited)
     # A question that asks for a specific detail or a list of names has no limit.
     for case_id in ("base-repetir-quinto", "demo-sin-nivel", "comp-colegio", "base-secciones",
-                    "base-detalle-areas-1a", "base-competencias-mat", "base-c-cyt-1b-lista"):  # fmt: skip
+                    "base-detalle-areas-1a", "base-competencias-mat", "base-c-cyt-1b-lista",
+                    "base-riesgo-mat"):  # fmt: skip
         assert BY_ID[case_id].max_words is None, case_id
 
 
