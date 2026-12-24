@@ -32,6 +32,8 @@ FEEDBACK_REASONS = (
     "otro",
 )
 FEEDBACK_COMMENT_MAX = 500
+# Stored blocks with no dedicated view of their own.
+_NOT_DATA_BLOCKS = ("texto", "error", "enlace_bloque", "sugerencias_visuales")
 
 T, M, F = ChatThread, ChatMessage, ChatMessageFeedback
 _THREAD = (T.id, T.title, T.created_at, T.updated_at)
@@ -151,7 +153,7 @@ async def get_message_block(
     if not isinstance(stored, list) or block_index >= len(stored):
         return None
     block = stored[block_index]
-    if not isinstance(block, dict) or block.get("tipo") in ("texto", "error", "enlace_bloque"):
+    if not isinstance(block, dict) or block.get("tipo") in _NOT_DATA_BLOCKS:
         return None
     return {
         "thread_id": row["thread_id"],

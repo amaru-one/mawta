@@ -276,6 +276,7 @@ async def _answer(
         started = time.monotonic()
         text_blocks: list[dict[str, Any]] = []
         pending_blocks: list[dict[str, Any]] = []
+        suggestion: dict[str, Any] | None = None
         error_blocks: list[dict[str, Any]] = []
         text: list[str] = []
         tool_calls: list[dict[str, Any]] = []
@@ -318,6 +319,8 @@ async def _answer(
                         # Deduplicate identical blocks when the model repeats the same tool call.
                         if chunk["block"] not in pending_blocks:
                             pending_blocks.append(chunk["block"])
+                    elif kind == "visual_suggestions":
+                        suggestion = chunk["block"]
                     elif kind == "tool_call":
                         tool_calls.append({k: v for k, v in chunk.items() if k != "kind"})
                     elif kind == "usage":
@@ -352,7 +355,9 @@ async def _answer(
                     to_sse(event("error", codigo=failure["codigo"], mensaje=failure["mensaje"]))
                 )
             flush_text()
-            stored_blocks = [*text_blocks, *pending_blocks, *error_blocks]
+            # A failed answer offers nothing but «Reintentar».
+            suggestions = [suggestion] if suggestion is not None and not error_blocks else []
+            stored_blocks = [*text_blocks, *pending_blocks, *suggestions, *error_blocks]
             latency_ms = int((time.monotonic() - started) * 1000)
             trace.finish(
                 answer="\n\n".join(b["md"] for b in text_blocks),

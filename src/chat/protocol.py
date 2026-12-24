@@ -28,12 +28,16 @@ Streamed events:
     enlace_bloque {"message_id", "block_index", "bloque_tipo", "titulo", "resumen", "total_filas", "nota"?}
                                                compact link to open an oversized saved block
                                                in the dedicated full-page view
+    sugerencias_visuales {"opciones": [{"vista", "etiqueta"}], "bloque"}
+                                               buttons to open a chart the answer did not show;
+                                               bloque is the whole data block, so opening it needs
+                                               no request; never sent with another data block
     error    {"codigo", "mensaje"}
     fin      {"message_id"}                    the answer is complete and saved
 
 Saved blocks (chat.messages.blocks) store the canonical full blocks in texto-first order: the
-streamed texto deltas become one {"tipo": "texto", "md": "..."} block, followed by any data blocks
-and errors. Oversized blocks are projected to enlace_bloque on SSE and GET .../messages.
+streamed texto deltas become one {"tipo": "texto", "md": "..."} block, followed by any data blocks,
+the visual suggestions and errors. Oversized blocks are projected to enlace_bloque on SSE and GET .../messages.
 """
 
 import json

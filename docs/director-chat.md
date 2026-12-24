@@ -234,6 +234,9 @@ Someone else's chat answers 404, never 403.
   `barras_apiladas`; `categorias` + `niveles_inicial`/`niveles_final` on `barras_variacion`;
   `categorias`, `por_periodo_niveles`, `series_por_metrica` and `grupos_niveles` on `lineas`) so
   the UI can deterministically pick safe chart views without extra model calls;
+- `sugerencias_visuales`: buttons to open a chart the answer did not show, sent after the text and
+  saved with the message: `opciones` (`vista`, `etiqueta`) and `bloque`, the whole data block, so
+  the UI draws it on click with no request (see "Visual suggestions" under Tools);
 - `error`;
 - `fin`: the last event, with the saved message's `message_id`.
 
@@ -271,6 +274,16 @@ example `"se muestra arriba"`), the verifier flags `posicion_de_bloque` and rewr
 `"abajo"` without an extra model call. When the director explicitly requests a table (and not a
 chart), `blocks.as_table()` projects the emitted or rescued visual block into a standalone `tabla`
 block so tables render directly without chart chrome or toggles.
+
+Visual suggestions: when a clean final answer ends with no block shown or rescued, the graph offers the latest
+candidate block that can be a chart as `sugerencias_visuales`. No model decides it:
+`blocks.eligible_chart_views()` mirrors the rules of the UI's `viewEngine.ts` (a donut only for one
+group split into parts, lines only from three contiguous points, nothing for tables, matrices,
+empty or oversized blocks). Change both together. Nothing is offered when the last tool round asked
+to clarify or had no data, nor on an error, a cut or refused answer, a closing or an out-of-scope
+answer. The suggestion travels as its own stream kind (`visual_suggestions`) and does not count as
+an emitted block: the verifier still flags a promised chart, and `chat-eval` does not count it.
+
 The result tells the model whether the block was shown (`bloque_mostrado`). Achievement-level
 tools (`resumen_de_niveles`, `comparar_periodos`, `evolucion_temporal`) also expose
 `periodos_sin_niveles` (and a Spanish note on the block) whenever active or subsequent periods of

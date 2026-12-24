@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Text, func, literal, select, update
+from sqlalchemy import Text, bindparam, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -49,6 +49,11 @@ _COLUMNS = (
     G.finished_at,
 )
 _IN_FLIGHT = (GENERATION_PENDING, GENERATION_RUNNING)
+# Written into the statement, not sent as parameters: under a generic plan Postgres cannot match a
+# parameter to the predicate of agent_generations_target_key, and the insert fails.
+_IN_FLIGHT_INDEX = G.status.in_(
+    bindparam("in_flight", _IN_FLIGHT, expanding=True, literal_execute=True)
+)
 
 
 def expired(gen: dict[str, Any], now: datetime | None = None) -> bool:
@@ -132,7 +137,7 @@ async def create_generation(
             input=input if input is not None else {},
             deadline_at=func.now() + deadline,
         )
-        .on_conflict_do_nothing(index_elements=[G.target_key], index_where=G.status.in_(_IN_FLIGHT))
+        .on_conflict_do_nothing(index_elements=[G.target_key], index_where=_IN_FLIGHT_INDEX)
         .returning(*_COLUMNS),
     )
     if row is not None:

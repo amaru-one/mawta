@@ -3,12 +3,18 @@
 from datetime import datetime
 from typing import Any
 
+from sqlalchemy import bindparam
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from mawta_schema.tables import Job
 
 _LIVE = ("available", "retryable", "scheduled", "running")
+# Written into the statement, not sent as parameters: under a generic plan Postgres cannot match a
+# parameter to the predicate of jobs_unique_key_idx, and the insert fails.
+_LIVE_INDEX = Job.unique_key.is_not(None) & Job.status.in_(
+    bindparam("live", _LIVE, expanding=True, literal_execute=True)
+)
 
 
 async def enqueue_job(
@@ -42,6 +48,6 @@ async def enqueue_job(
         .values(**values)
         .on_conflict_do_nothing(
             index_elements=[Job.kind, Job.unique_key],
-            index_where=Job.unique_key.is_not(None) & Job.status.in_(_LIVE),
+            index_where=_LIVE_INDEX,
         )
     )
