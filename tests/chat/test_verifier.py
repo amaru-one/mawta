@@ -576,7 +576,9 @@ async def test_plain_count_question_does_not_rescue_unasked_block(
 
     events = await ask(client, me, thread, "¿Cuántas C hay en el colegio?")
 
-    assert [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")] == []
+    # The chart is only offered (sugerencias_visuales), never drawn.
+    shown = [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")]
+    assert shown == ["sugerencias_visuales"]
     assert outcomes(tracer) == [("passed", None)]
 
 

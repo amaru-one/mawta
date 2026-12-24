@@ -94,7 +94,7 @@ from chat.tools import (
     run_tool,
     scoped_tools,
 )
-from chat.tools.blocks import as_table, is_large_block
+from chat.tools.blocks import as_table, is_large_block, visual_suggestions
 from chat.tools.resolve import drop_unsaid_stage
 from chat.tools.scope import NO_TOOL_TOOL, OUT_OF_SCOPE, OUT_OF_SCOPE_TOOL
 from chat.tracing import QuestionTrace, no_question
@@ -311,6 +311,34 @@ def _select_rescued_block(
         elif asked_visual or promised:
             return block
     return None
+
+
+def _last_round_without_answer(messages: list[dict[str, Any]]) -> bool:
+    """Whether a tool of the question's last round asked to clarify or had no data: the answer is
+    then a question or a "no data", not a reading of an earlier candidate block. A clarification
+    the model already settled with another call does not count."""
+    for message in reversed(messages):
+        if message.get("role") != "tool":
+            return False
+        try:
+            result = json.loads(message["content"])
+        except ValueError:
+            continue
+        if isinstance(result, dict) and {"necesita_aclaracion", "sin_datos"} & result.keys():
+            return True
+    return False
+
+
+def _suggest_visuals(state: ChatState, emitted: int, writer: Callable[[Any], None]) -> None:
+    """After a final answer that showed no block, offer the chart a silent call left behind. It has
+    its own kind and leaves emitted_blocks alone: nothing is drawn until the director clicks, so
+    neither the verifier nor the evaluation may take it for a shown block. `state` is the one the
+    node received: its messages end with the last tool round."""
+    if emitted > 0 or _last_round_without_answer(state["messages"]):
+        return
+    suggestion = visual_suggestions(state.get("candidate_blocks") or [])
+    if suggestion is not None:
+        writer({"kind": "visual_suggestions", "block": suggestion})
 
 
 def build_graph(
@@ -580,6 +608,8 @@ def build_graph(
         if rescued_now is not None:
             writer({"kind": "block", "block": rescued_now})
             emitted = 1
+        if not has_tool_calls(turn.message) and turn.stop_reason not in NOT_VERIFIED:
+            _suggest_visuals(state, emitted, writer)
         return {
             "messages": [turn.message],
             "model_calls": state["model_calls"] + calls_used,
@@ -712,6 +742,7 @@ def build_graph(
             writer({"kind": "block", "block": rescued})
             emitted = 1
         writer({"kind": "text", "delta": pending.text})
+        _suggest_visuals(state, emitted, writer)
         return {
             "messages": [pending.message],
             "pending_answer": None,

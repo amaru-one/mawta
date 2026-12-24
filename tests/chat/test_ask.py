@@ -202,7 +202,7 @@ async def test_each_tool_reaches_the_director_and_the_model(
     assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto", block]
 
 
-async def test_a_silent_call_reaches_the_model_but_shows_and_saves_no_block(
+async def test_a_silent_call_reaches_the_model_and_only_suggests_its_chart(
     client: httpx.AsyncClient, session: Session, fake_llm: FakeLLM
 ):
     me = await session(ANA)
@@ -214,11 +214,12 @@ async def test_a_silent_call_reaches_the_model_but_shows_and_saves_no_block(
 
     events = await ask(client, me, thread["id"], "¿Cuántas C hay?")
 
-    assert [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")] == []
+    shown = [e["tipo"] for e in events if e["tipo"] not in ("estado", "texto", "fin")]
+    assert shown == ["sugerencias_visuales"]
     result = json.loads(fake_llm.calls[-1][-1]["content"])
     assert result["totales_de_niveles"]["C"] == 18 and result["bloque_mostrado"] is False
     messages = (await client.get(f"/threads/{thread['id']}/messages", headers=me)).json()
-    assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto"]
+    assert [b["tipo"] for b in messages[-1]["blocks"]] == ["texto", "sugerencias_visuales"]
 
 
 async def test_one_answer_chains_tools_and_shows_only_the_block_it_asks_for(
