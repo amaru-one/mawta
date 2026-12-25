@@ -5,7 +5,7 @@
 <h1 align="center">Mawta</h1>
 
 <p align="center">
-  <strong>The open-source platform that works alongside Peruvian teachers: AI drafts, the teacher decides.</strong>
+  <strong>The open-source platform for competency-based teaching in Peru. It works with the teacher to plan, observe and assess.</strong>
 </p>
 
 <p align="center">
@@ -22,26 +22,31 @@
 ![SQLAlchemy Core](https://img.shields.io/badge/SQLAlchemy-Core-D71F00)
 ![LangGraph](https://img.shields.io/badge/LangGraph-agents-1C3C3C)
 
-In Peru, teachers assess every student by competency, following the national curriculum (CNEB).
-Each term they:
-- plan learning experiences;
-- collect evidence;
-- assign each student an achievement level (AD, A, B or C);
-- write a descriptive conclusion for each level.
+In Peru, the national curriculum (CNEB) is organized by **competencies**: what a student can do with
+what they learn, such as inquiring with scientific methods or communicating orally. Teachers do not
+average marks. For each competency, they judge how far the student has come.
 
-Mawta keeps all of that in one place, and puts AI agents next to the teacher to do the drafting. The
-aim is to give teachers back time to teach. [www.mawta.cc](https://www.mawta.cc) shows how it works,
-in Spanish, and is where a school can ask for access to the demo of the director chat.
+Mawta is built around that. The competency is the thread that joins a term's work:
+
+1. The **learning experience** sets the competencies the class will work on.
+2. The **criteria** say what to look for in each competency.
+3. The **evidence** and the teacher's **voice notes** show what each student does.
+4. The **achievement level** (AD, A, B or C) is the teacher's judgement of the competency.
+5. The **descriptive conclusion** explains it: progress, difficulties and recommendations.
+
+AI helps along the way, so teachers get back time to teach. The level is always the teacher's.
+[www.mawta.cc](https://www.mawta.cc) shows how it works, in Spanish, and is where a school can ask for
+access to the demo of the director chat.
 
 ## What it does
 
 **For teachers**
-- **Plan** a learning experience from an idea such as "Cuidar el agua, 3 semanas": competencies,
-  criteria, evidence and a session outline.
+- **Plan** from an idea such as "Cuidar el agua, 3 semanas": the competencies to work on, their
+  criteria, the evidence and a session outline.
 - **Run the class**: start and end the session, take attendance and mark what was done of the plan.
 - **Observe**: record a voice note about a student, which Mawta transcribes.
-- **Assess and conclude**: score the evidence, set the level, and get a draft conclusion that cites
-  its sources.
+- **Assess** each competency: score the evidence and set the level.
+- **Conclude**: get help writing the descriptive conclusion, with the sources of every point.
 
 **For the school's leadership**
 - **Ask** in Spanish about achievement levels, attendance, planning or one student, and get an answer
@@ -50,17 +55,17 @@ in Spanish, and is where a school can ask for access to the demo of the director
 This repository is the backend: one Python service per school. It holds the API, the job worker,
 the agents, the director's chat, and the database schema with its migrations.
 
-## AI that proposes, never decides
+## Where AI helps
 
-What the agents propose stays a proposal until the teacher accepts it, and no agent ever sets a
-student's level.
+Each agent helps with one part of the work. What it suggests counts only when the teacher accepts it,
+and no agent ever sets a student's level.
 
-| Agent | What it drafts | Its guardrail |
+| Agent | What it helps with | Its guardrail |
 |---|---|---|
-| **Planning** | A learning experience built from the teacher's idea and the CNEB: evaluation criteria, planned evidence and a session outline | It cites only the curriculum the school has loaded. Proposals stay pending until the teacher accepts them. It receives no student data |
-| **Descriptive conclusions** | A student's descriptive conclusion (*conclusión descriptiva*) for one competency and term: progress, difficulties and recommendations | Every point must cite the evidence or voice note it rests on. The level belongs to the teacher, who sets it first |
-| **Name sweep** | Every person mentioned in a voice-note transcript, misspellings and nicknames included | The names are replaced before the conclusions agent reads the note |
-| **Director chat** | Answers to the school leadership's questions, in Spanish: achievement levels, students at risk, promotion projections, attendance, planning, voice notes, one student's history | A LangGraph agent with 20 read-only data tools. Tables and charts come straight from the database, never retyped by the model. An optional verifier checks the final answer's figures against the tool results |
+| **Planning** | Turning the teacher's idea into a learning experience based on the CNEB's competencies: criteria, planned evidence and a session outline | It cites only the curriculum the school has loaded. Proposals stay pending until the teacher accepts them. It receives no student data |
+| **Descriptive conclusions** | Writing a student's descriptive conclusion (*conclusión descriptiva*) for one competency and term, from their evidence and voice notes | Every point must cite the evidence or voice note it rests on. The level belongs to the teacher, who sets it first |
+| **Name sweep** | Finding every person mentioned in a voice-note transcript, misspellings and nicknames included | The names are replaced before the conclusions agent reads the note |
+| **Director chat** | Answering the school leadership's questions, in Spanish: achievement levels, students at risk, promotion projections, attendance, planning, voice notes, one student's history | A LangGraph agent with 20 read-only data tools. Tables and charts come straight from the database, never retyped by the model. An optional verifier checks the final answer's figures against the tool results |
 
 ## Built for local models
 

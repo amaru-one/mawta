@@ -336,7 +336,8 @@ async def test_the_checkpoint_never_keeps_the_rejected_draft(
             default=repr,
             ensure_ascii=False,
         )
-        assert "4817" not in dumped and "Automatic review" not in dumped
+        # The draft's words, not its bare number: LangGraph's channel versions are random digits.
+        assert "4817 alumnos" not in dumped and "Automatic review" not in dumped
 
     # The next question's history has the fixed answer only.
     fake_llm.script(text_turn("Son de turno mañana."))

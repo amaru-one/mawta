@@ -1,7 +1,7 @@
 [project]
 name = "mawta"
 version = "0.1.0"
-description = "Mawta: a gradebook for Peruvian schools where AI drafts and the teacher decides. One service per school: API, worker, agents and the director chat."
+description = "Mawta: an open-source platform for competency-based teaching and assessment in Peruvian schools. One service per school: API, worker, agents and the director chat."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.13"
