@@ -8,7 +8,16 @@ from sqlalchemy import Date, SmallInteger, cast, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from db import fetch_all, scalar
-from mawta_schema.tables import Class, ClassSession, ClassTeacher, Course, School, Subject
+from mawta_schema.tables import (
+    Class,
+    ClassSession,
+    ClassTeacher,
+    Course,
+    GradeLevel,
+    School,
+    Section,
+    Subject,
+)
 from repo import session_lifecycle as lifecycle
 
 
@@ -22,6 +31,9 @@ def _home_class(row: Any) -> dict[str, Any]:
     return {
         "class_id": row["class_id"],
         "name": row["name"],
+        "subject": row["subject"],
+        "grade": row["grade"],
+        "section": row["section"],
         "icon_key": row["icon_key"],
         "is_tutoria": row["is_tutoria"],
     }
@@ -30,7 +42,15 @@ def _home_class(row: Any) -> dict[str, Any]:
 async def _my_classes(conn: AsyncConnection, teacher_id: UUID, d: date) -> list[Any]:
     return await fetch_all(
         conn,
-        select(Class.id.label("class_id"), Class.name, Subject.icon_key, Subject.is_tutoria)
+        select(
+            Class.id.label("class_id"),
+            Class.name,
+            Subject.name.label("subject"),
+            GradeLevel.label.label("grade"),
+            Section.label.label("section"),
+            Subject.icon_key,
+            Subject.is_tutoria,
+        )
         .distinct()
         .select_from(ClassTeacher)
         .join(
@@ -39,6 +59,8 @@ async def _my_classes(conn: AsyncConnection, teacher_id: UUID, d: date) -> list[
             & Class.deleted_at.is_(None)
             & (Class.status == "active"),
         )
+        .join(GradeLevel, GradeLevel.id == Class.grade_level_id)
+        .join(Section, Section.id == Class.section_id)
         .join(Course, Course.id == Class.course_id)
         .join(Subject, Subject.id == Course.subject_id)
         .where(

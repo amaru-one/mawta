@@ -15,10 +15,12 @@ from mawta_schema.tables import (
     ClassSchedule,
     ClassSession,
     ClassTeacher,
+    Course,
     GradeLevel,
     School,
     Section,
     SectionMembership,
+    Subject,
     Teacher,
     VoiceNote,
 )
@@ -78,7 +80,13 @@ async def get_profile(
         select(
             Class.id,
             Class.name,
+            Subject.name.label("subject"),
+            Subject.icon_key,
+            Subject.is_tutoria,
             Section.id.label("section_id"),
+            Section.label.label("section"),
+            GradeLevel.code.label("grade_code"),
+            GradeLevel.label.label("grade"),
             GradeLevel.long_label.label("grade_label"),
             GradeLevel.ordinal,
         )
@@ -90,6 +98,8 @@ async def get_profile(
             & Class.deleted_at.is_(None)
             & (Class.status == "active"),
         )
+        .join(Course, Course.id == Class.course_id)
+        .join(Subject, Subject.id == Course.subject_id)
         .join(Section, Section.id == Class.section_id)
         .join(GradeLevel, GradeLevel.id == Section.grade_level_id)
         .where(
@@ -184,12 +194,23 @@ async def get_profile(
             select(func.count()).where(ClassSchedule.class_id == cr["id"], *_schedule_live(today)),
         )
         group = groups.setdefault(
-            cr["grade_label"], {"grade_label": cr["grade_label"], "classes": []}
+            cr["grade_code"],
+            {
+                "grade_label": cr["grade_label"],
+                "grade_code": cr["grade_code"],
+                "grade": cr["grade"],
+                "classes": [],
+            },
         )
         group["classes"].append(
             {
                 "class_id": cr["id"],
                 "name": cr["name"],
+                "section_id": cr["section_id"],
+                "section": cr["section"],
+                "subject": cr["subject"],
+                "icon_key": cr["icon_key"],
+                "is_tutoria": cr["is_tutoria"],
                 "roster_count": len(roster),
                 "slots_per_week": slots,
             }

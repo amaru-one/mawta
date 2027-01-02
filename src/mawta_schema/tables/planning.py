@@ -62,7 +62,7 @@ class LearningExperience(Base):
             postgresql_where=text("(deleted_at IS NULL)"),
         ),
         {
-            "comment": "Una experiencia de aprendizaje: la unidad con la que un docente planifica un periodo para una class. Nace de la idea del docente (idea_text), se concreta en una situación (situation_text) y trabaja una o más competencias del área de la class (experience_competencies). Vive dentro de un term y sus fechas no pueden solaparse con las de otra experiencia de la misma class."
+            "comment": "Una experiencia de aprendizaje: la unidad con la que un docente planifica un periodo para una class. Trabaja una o más competencias del área de la class (experience_competencies) y se concreta en una situación (situation_text). idea_text y context_text conservan orientaciones históricas opcionales; las propuestas nuevas parten de competencias y estándares. Vive dentro de un term y sus fechas no pueden solaparse con las de otra experiencia de la misma class."
         },
     )
 
@@ -79,9 +79,9 @@ class LearningExperience(Base):
         Text,
         comment='Título con el que el docente reconoce la experiencia, ej. "La feria matemática del 5to B".',
     )
-    idea_text: Mapped[str] = mapped_column(
+    idea_text: Mapped[str | None] = mapped_column(
         Text,
-        comment='La idea original del docente, tal como la escribió en "Tengo una idea". Es la semilla de la experiencia y no se reescribe: la propuesta de Mawta se acepta o se edita aparte.',
+        comment="Orientación opcional de una experiencia. Los valores históricos se conservan; las propuestas nuevas basadas en competencias y estándares no requieren ni usan este campo.",
     )
     situation_text: Mapped[str | None] = mapped_column(
         Text,

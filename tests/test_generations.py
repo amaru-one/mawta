@@ -19,7 +19,14 @@ from agent.planning import PlanningAgent
 from agent.runner import MSG_INVALID_ANSWER, MSG_RETRY_LATER, Outcome, Runner
 from repo import agent_generations as gens
 from tests.conftest import FX, Admin, Client, MakeClient, error_code, returned
-from tests.planning_helpers import PLAN_CAP_C1A, PLAN_CAP_C1B, PLAN_PERF_C1A, PLAN_PERF_C1B
+from tests.planning_helpers import (
+    PLAN_CAP_C1A,
+    PLAN_CAP_C1B,
+    PLAN_COMPET_COM,
+    PLAN_PERF_C1A,
+    PLAN_PERF_C1B,
+    PLAN_STD_C1,
+)
 
 # Fixtures shared with other test modules, re-exported so pytest finds them here.
 from tests.test_authz import callers as callers  # noqa: F401
@@ -76,7 +83,7 @@ async def test_generation_routes_need_the_agent(planner: Planner):
     exp = await planner.create_experience("2026-05-18", "2026-05-29", FX.competency_c1)
     body = {
         "term_id": str(FX.term_ii),
-        "idea_text": "una feria",
+        "competency_ids": [str(FX.competency_c1)],
         "competency_id": str(FX.competency_c1),
     }
     for path in (
@@ -88,7 +95,7 @@ async def test_generation_routes_need_the_agent(planner: Planner):
         want_error(await planner.call("POST", path, body), 503, "agent_unavailable")
 
 
-async def test_experience_proposal_from_an_idea(
+async def test_experience_proposal_from_selected_standards(
     gplanner: Planner, agent_client: Client, admin: Admin
 ):
     p = gplanner
@@ -97,9 +104,7 @@ async def test_experience_proposal_from_an_idea(
     path = f"/api/v1/classes/{p.class_id}/experience-proposals"
     body = {
         "term_id": str(FX.term_ii),
-        "topic_text": "Precios y ganancias",
-        "idea_text": "Una feria de emprendimiento donde calculen precios y ganancias",
-        "competency_ids": [str(FX.competency_c1)],
+        "competency_ids": [str(FX.competency_c1), str(FX.competency_c2)],
     }
     gen = await request_generation(p, path, body)
     again = await request_generation(p, path, body)
@@ -124,19 +129,17 @@ async def test_experience_proposal_from_an_idea(
     await must_run(new_runner(agent_client, model), gen["id"])
 
     sent = model.calls[0]
-    assert "<teacher_topic>\nPrecios y ganancias\n</teacher_topic>" in sent.prompt
-    assert (
-        "<teacher_idea>\nUna feria de emprendimiento donde calculen precios y ganancias"
-        "\n</teacher_idea>" in sent.prompt
-    )
-    assert str(FX.competency_c1) in sent.prompt
+    assert "Resuelve problemas referidos a las relaciones entre cantidades." in sent.system[-1].text
+    assert "Resuelve problemas de regularidad, equivalencia y cambio." in sent.system[-1].text
+    assert str(FX.competency_c1) in sent.system[-1].text
+    assert str(FX.competency_c2) in sent.system[-1].text
     assert sent.tool.name == "proponer_experiencia"
 
     got = await get_generation(p, gen["id"])
     assert got["status"] == "completed", got
     proposal = got["result"]["proposal"]
     assert proposal["title"] == "Feria de emprendimiento"
-    assert proposal["competency_ids"] == [str(FX.competency_c1)]
+    assert proposal["competency_ids"] == [str(FX.competency_c1), str(FX.competency_c2)]
     # moved past the existing experience
     assert (proposal["starts_on"], proposal["ends_on"]) == ("2026-06-13", "2026-06-24")
 
@@ -145,13 +148,18 @@ async def test_experience_proposal_from_an_idea(
     saved = {
         "term_id": str(FX.term_ii),
         "title": proposal["title"],
-        "idea_text": "una feria",
         "situation_text": proposal["situation_text"],
         "starts_on": proposal["starts_on"],
         "ends_on": proposal["ends_on"],
-        "competency_ids": [proposal["competency_ids"][0]],
+        "competency_ids": proposal["competency_ids"],
     }
-    await p.call("POST", f"/api/v1/classes/{p.class_id}/experiences", saved, 201)
+    saved_response = await p.call("POST", f"/api/v1/classes/{p.class_id}/experiences", saved, 201)
+    saved_experience = saved_response.json()
+    reopened = (
+        await p.call("GET", f"/api/v1/experiences/{saved_experience['id']}", want=200)
+    ).json()
+    assert reopened["idea_text"] is None
+    assert reopened["context_text"] is None
 
     cur = await admin.execute(
         "select input_tokens + output_tokens as tokens from agent_generations where id = %s",
@@ -161,14 +169,17 @@ async def test_experience_proposal_from_an_idea(
     assert row["tokens"] == 1500
 
 
-async def test_experience_alternative_uses_topic_and_idea(gplanner: Planner, agent_client: Client):
+async def test_experience_proposal_ignores_removed_teacher_text_fields(
+    gplanner: Planner, agent_client: Client, admin: Admin
+):
     p = gplanner
     path = f"/api/v1/classes/{p.class_id}/experience-proposals"
-    alternative = await request_generation(
+    gen = await request_generation(
         p,
         path,
         {
             "term_id": str(FX.term_ii),
+            "competency_ids": [str(FX.competency_c1)],
             "topic_text": "Números enteros",
             "idea_text": "Representarán ganancias y pérdidas en una recta numérica.",
             "mode": "alternative",
@@ -176,71 +187,83 @@ async def test_experience_alternative_uses_topic_and_idea(gplanner: Planner, age
             "current_situation": "Los estudiantes resolverán ejemplos en el patio.",
         },
     )
-    alternative_model = Fake(
+    model = Fake(
         replies=[
             reply(
                 {
-                    "situation_text": "En parejas, resolverán tarjetas de ganancias y pérdidas.\n"
-                    "Después representarán cada resultado en una recta numérica."
+                    "title": "Ganancias y pérdidas",
+                    "situation_text": "En parejas resolverán situaciones de ganancias y pérdidas. "
+                    "¿Cómo representamos cada resultado?",
+                    "competency_ids": [str(FX.competency_c1)],
+                    "starts_on": "2026-05-18",
+                    "ends_on": "2026-05-29",
                 }
             )
         ]
     )
-    await must_run(new_runner(agent_client, alternative_model), alternative["id"])
-    result = (await get_generation(p, alternative["id"]))["result"]["alternative"]
-    assert result["situation_text"].count("\n") == 1
-    assert alternative_model.calls[0].tool.name == "proponer_situacion_alternativa"
-    assert "<teacher_topic>\nNúmeros enteros\n</teacher_topic>" in (
-        alternative_model.calls[0].prompt
+    await must_run(new_runner(agent_client, model), gen["id"])
+    result = (await get_generation(p, gen["id"]))["result"]["proposal"]
+    assert result["title"] == "Ganancias y pérdidas"
+    assert model.calls[0].tool.name == "proponer_experiencia"
+    assert "Números enteros" not in model.calls[0].prompt
+    assert "Representarán ganancias" not in model.calls[0].prompt
+    row = returned(
+        await (
+            await admin.execute("select input from agent_generations where id = %s", (gen["id"],))
+        ).fetchone()
     )
-    assert "<teacher_idea>\nRepresentarán ganancias y pérdidas" in (
-        alternative_model.calls[0].prompt
-    )
+    assert "current_situation" not in row["input"]
+    assert "revision_request" not in row["input"]
+    assert "mode" not in row["input"]
+    assert "topic_text" not in row["input"]
+    assert "idea_text" not in row["input"]
+    assert "context_text" not in row["input"]
 
 
-async def test_experience_proposal_rejects_conversation_mode(gplanner: Planner):
+async def test_experience_proposal_requires_a_competency(gplanner: Planner):
     p = gplanner
     path = f"/api/v1/classes/{p.class_id}/experience-proposals"
     want_error(
-        await p.call(
-            "POST",
-            path,
-            {"term_id": str(FX.term_ii), "topic_text": "Enteros", "mode": "unknown"},
-        ),
+        await p.call("POST", path, {"term_id": str(FX.term_ii), "competency_ids": []}),
         400,
-        "invalid_mode",
+        "missing_competencies",
     )
+
+
+async def test_experience_proposal_rejects_competency_from_another_subject(gplanner: Planner):
+    p = gplanner
     want_error(
         await p.call(
             "POST",
-            path,
-            {"term_id": str(FX.term_ii), "topic_text": "Enteros", "mode": "conversation"},
+            f"/api/v1/classes/{p.class_id}/experience-proposals",
+            {"term_id": str(FX.term_ii), "competency_ids": [str(PLAN_COMPET_COM)]},
         ),
-        400,
-        "invalid_mode",
+        422,
+        "competency_not_in_subject",
     )
 
 
-@pytest.mark.parametrize(
-    ("body", "code"),
-    [
-        ({"topic_text": "  ", "idea_text": "\t"}, "missing_topic_and_idea"),
-        ({"topic_text": "x" * 201}, "topic_too_long"),
-        ({"idea_text": "x" * 3001}, "idea_too_long"),
-        ({"topic_text": "Enteros", "current_situation": "x" * 3001}, "current_situation_too_long"),
-        ({"topic_text": "Enteros", "revision_request": "x" * 501}, "revision_request_too_long"),
-    ],
-)
-async def test_experience_proposal_validates_teacher_text_lengths(
-    gplanner: Planner, body: dict[str, str], code: str
+async def test_experience_proposal_rejects_competency_without_cycle_standard(
+    gplanner: Planner, admin: Admin
 ):
     p = gplanner
-    payload = {"term_id": str(FX.term_ii), **body}
-    want_error(
-        await p.call("POST", f"/api/v1/classes/{p.class_id}/experience-proposals", payload),
-        400,
-        code,
+    await admin.execute(
+        "update learning_standards set deleted_at = now() where id = %s", (PLAN_STD_C1,)
     )
+    try:
+        want_error(
+            await p.call(
+                "POST",
+                f"/api/v1/classes/{p.class_id}/experience-proposals",
+                {"term_id": str(FX.term_ii), "competency_ids": [str(FX.competency_c1)]},
+            ),
+            422,
+            "no_standard",
+        )
+    finally:
+        await admin.execute(
+            "update learning_standards set deleted_at = null where id = %s", (PLAN_STD_C1,)
+        )
 
 
 async def test_generate_criteria_fills_only_gaps(gplanner: Planner, agent_client: Client):
@@ -473,7 +496,7 @@ async def test_generation_routes_require_an_assignment(gplanner: Planner, caller
     exp = await p.create_experience("2026-05-18", "2026-05-29", FX.competency_c1)
     gen = await request_generation(p, f"/api/v1/experiences/{exp['id']}/sessions/generate")
     routes = [
-        ("POST", f"/api/v1/classes/{p.class_id}/experience-proposals", {"term_id": str(FX.term_ii), "idea_text": "una feria"}),
+        ("POST", f"/api/v1/classes/{p.class_id}/experience-proposals", {"term_id": str(FX.term_ii), "competency_ids": [str(FX.competency_c1)]}),
         ("POST", f"/api/v1/experiences/{exp['id']}/criteria/generate", {"competency_id": str(FX.competency_c1)}),
         ("POST", f"/api/v1/experiences/{exp['id']}/evidences/generate", None),
         ("POST", f"/api/v1/experiences/{exp['id']}/sessions/generate", None),

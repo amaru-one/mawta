@@ -30,6 +30,8 @@ MSG_RETRY_LATER = "Mawta no pudo generar ahora. Intenta de nuevo en un momento o
 MSG_INVALID_ANSWER = (
     "Mawta no logró una propuesta válida esta vez. Intenta de nuevo o escríbelo a mano."
 )
+MSG_EXPERIENCE_RETRY = "Mawta no pudo preparar la experiencia. Intenta de nuevo en un momento."
+MSG_EXPERIENCE_INVALID = "Mawta no logró preparar una propuesta válida. Intenta de nuevo."
 MSG_UNAVAILABLE = "Mawta no está disponible en este momento. Puedes escribirlo a mano."
 MSG_GONE = "Lo que pediste generar ya no existe. Vuelve a cargar la pantalla."
 
@@ -51,6 +53,13 @@ class _ApplyFailed(Exception):
     def __init__(self, cause: Exception) -> None:
         super().__init__(str(cause))
         self.cause = cause
+
+
+def _generation_failure_message(gen: dict[str, Any], *, retry_later: bool) -> str:
+    """Do not offer manual authoring for the standards-based experience proposal flow."""
+    if gen["agent"] == "planning" and gen["kind"] == "experience":
+        return MSG_EXPERIENCE_RETRY if retry_later else MSG_EXPERIENCE_INVALID
+    return MSG_RETRY_LATER if retry_later else MSG_INVALID_ANSWER
 
 
 def final_message(exc: Exception) -> tuple[str, bool]:
@@ -190,11 +199,19 @@ class Runner:
             if call_err is not None:
                 if call_err.permanent:
                     return Outcome.FAILED, await self._fail_tx(
-                        ctx, gen, MSG_INVALID_ANSWER, str(call_err), usage
+                        ctx,
+                        gen,
+                        _generation_failure_message(gen, retry_later=False),
+                        str(call_err),
+                        usage,
                     )
                 if last_attempt:
                     return Outcome.FAILED, await self._fail_tx(
-                        ctx, gen, MSG_RETRY_LATER, str(call_err), usage
+                        ctx,
+                        gen,
+                        _generation_failure_message(gen, retry_later=True),
+                        str(call_err),
+                        usage,
                     )
                 try:
                     async with self.db.user_tx(ctx) as conn:

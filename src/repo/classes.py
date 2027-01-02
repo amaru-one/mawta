@@ -23,9 +23,11 @@ from mawta_schema.tables import (
     ClassSession,
     CompetencyTermLevel,
     Course,
+    GradeLevel,
     GradeScaleLevel,
     LearningExperience,
     Score,
+    Section,
     SectionMembership,
     SessionOutlineEntry,
     Subject,
@@ -38,7 +40,18 @@ from repo.roster import roster_as_of
 async def _get_class_info(conn: AsyncConnection, class_id: UUID) -> dict[str, Any]:
     row = await fetch_required(
         conn,
-        select(Class.id, Class.name, Class.section_id, Subject.is_tutoria)
+        select(
+            Class.id,
+            Class.name,
+            Class.section_id,
+            Subject.is_tutoria,
+            Subject.name.label("subject"),
+            GradeLevel.label.label("grade"),
+            Section.label.label("section"),
+        )
+        .select_from(Class)
+        .join(GradeLevel, GradeLevel.id == Class.grade_level_id)
+        .join(Section, Section.id == Class.section_id)
         .join(Course, Course.id == Class.course_id)
         .join(Subject, Subject.id == Course.subject_id)
         .where(Class.id == class_id, Class.deleted_at.is_(None)),
@@ -248,6 +261,9 @@ async def get_class_dashboard(
     return {
         "class_id": cls["id"],
         "name": cls["name"],
+        "subject": cls["subject"],
+        "grade": cls["grade"],
+        "section": cls["section"],
         "is_tutoria": cls["is_tutoria"],
         "roster_count": len(roster),
         "sessions_per_week": sessions_per_week,

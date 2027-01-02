@@ -127,7 +127,7 @@ async def handle_create_experience(request: Request) -> Response:
     body = {
         "term_id": body_field(raw, "term_id", str),
         "title": body_field(raw, "title", str),
-        "idea_text": body_field(raw, "idea_text", str),
+        "idea_text": body_field(raw, "idea_text", str | None),
         "situation_text": body_field(raw, "situation_text", str | None),
         "context_text": body_field(raw, "context_text", str | None),
         "starts_on": body_field(raw, "starts_on", str),

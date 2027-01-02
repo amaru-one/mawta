@@ -255,6 +255,26 @@ def codes(warnings: list[dict[str, Any]], code: str) -> list[dict[str, Any]]:
     return [w for w in warnings if w["code"] == code]
 
 
+async def test_competency_only_draft(planner: Planner):
+    body = experience_body("2026-06-01", "2026-06-30", FX.competency_c1, FX.competency_c2)
+    del body["idea_text"]
+    path = f"/api/v1/classes/{planner.class_id}/experiences"
+    draft = (await planner.call("POST", path, body, 201)).json()
+    assert draft["idea_text"] is None and draft["context_text"] is None
+    assert draft["status"] == "borrador" and len(draft["competencies"]) == 2
+
+
+async def test_legacy_idea_and_context_are_preserved(planner: Planner):
+    body = experience_body("2026-06-01", "2026-06-30", FX.competency_c1)
+    body["context_text"] = "Contexto histórico del docente"
+    response = await planner.call(
+        "POST", f"/api/v1/classes/{planner.class_id}/experiences", body, 201
+    )
+    experience = response.json()
+    assert experience["idea_text"] == body["idea_text"]
+    assert experience["context_text"] == body["context_text"]
+
+
 async def test_planning_an_experience(planner: Planner, admin: Admin):
     """The whole flow: draft, criteria, evidences, sessions, proposals, confirm, then taking
     it apart again."""

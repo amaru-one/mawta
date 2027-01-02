@@ -473,7 +473,7 @@ async def create_experience(
     *,
     term_id: UUID,
     title: str,
-    idea_text: str,
+    idea_text: str | None,
     situation_text: str | None,
     context_text: str | None,
     starts_on: date,
@@ -484,9 +484,8 @@ async def create_experience(
     title = title.strip()
     if not title:
         raise bad_input("missing_title", "la experiencia necesita un título")
-    idea = idea_text.strip()
-    if not idea:
-        raise bad_input("missing_idea", "la experiencia necesita la idea de la que nace")
+    # Keep historical teacher ideas when provided; new standards-based drafts may omit them.
+    idea = trimmed_or_none(idea_text)
     competency_ids = dedupe(competency_ids)
     if not competency_ids:
         raise bad_input("missing_competencies", "elige al menos una competencia")

@@ -42,12 +42,6 @@ from web import (
     write_json,
 )
 
-MAX_CONTEXT_RUNES = 300  # caps the teacher's event/context text; it is prompt input
-MAX_TOPIC_RUNES = 200
-MAX_IDEA_RUNES = 3000
-MAX_CURRENT_SITUATION_RUNES = 3000
-MAX_REVISION_REQUEST_RUNES = 500
-
 
 def to_generation_response(gen: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"id": gen["id"], "kind": gen["kind"], "status": gen["status"]}
@@ -61,15 +55,20 @@ def to_generation_response(gen: dict[str, Any], now: datetime | None = None) -> 
     return out
 
 
-def agent_available(request: Request, agent: str) -> None:
+def agent_available(request: Request, agent: str, *, manual_fallback: bool = True) -> None:
     """503 agent_unavailable when the agent has no model, or its provider lacks what it needs (an
     address for the local server, a key for OpenRouter), so the app can offer manual creation
     only."""
     if not api_of(request).settings.agent_ready(agent):
+        message = (
+            "Mawta no puede preparar la experiencia ahora. Intenta de nuevo más tarde."
+            if not manual_fallback
+            else "Mawta no puede generar en este momento. Puedes escribirlo a mano."
+        )
         raise AppError(
             503,
             "agent_unavailable",
-            "Mawta no puede generar en este momento. Puedes escribirlo a mano.",
+            message,
         )
 
 
@@ -94,62 +93,30 @@ def accepted(gen: dict[str, Any]) -> Response:
 async def _check_competencies_of_class(
     conn: AsyncConnection, class_id: UUID, ids: list[UUID]
 ) -> None:
-    if not ids:
-        return
     cur = await plan_repo.get_curriculum(conn, class_id)
-    of_class = {c["id"] for c in cur["competencies"]}
+    of_class = {c["id"]: c["standard"] for c in cur["competencies"]}
     if any(i not in of_class for i in ids):
         raise AppError(
             422, "competency_not_in_subject", "esa competencia no es del área de esta clase"
         )
-
-
-# ---------------------------------------------------------------- planning --
+    if any(not of_class[i] or not of_class[i]["text"].strip() for i in ids):
+        raise AppError(422, "no_standard", "falta el estándar de una competencia para este ciclo")
 
 
 async def handle_create_experience_proposal(request: Request) -> Response:
-    """A proposal built from the teacher's topic and/or idea. The app shows it for review and
-    saves it with POST /classes/{classID}/experiences."""
+    """Propose an experience from the selected competencies and their cycle standards."""
     api, ctx = api_of(request), ctx_of(request)
     class_id = path_uuid(request, "classID")
     raw = await read_json(request)
     term = body_field(raw, "term_id", str)
-    topic = (body_field(raw, "topic_text", str | None) or "").strip()
-    idea = (body_field(raw, "idea_text", str | None) or "").strip()
-    context = (body_field(raw, "context_text", str | None) or "").strip()
     competency_ids = body_field(raw, "competency_ids", list[str])
-    mode = body_field(raw, "mode", str | None) or "proposal"
-    current_situation = (body_field(raw, "current_situation", str | None) or "").strip()
-    revision_request = (body_field(raw, "revision_request", str | None) or "").strip()
-    if mode not in {"proposal", "alternative"}:
-        raise AppError(400, "invalid_mode", "el modo de propuesta no es válido")
-    if len(context) > MAX_CONTEXT_RUNES:
-        raise AppError(
-            400, "context_too_long", "el evento o contexto no puede pasar de 300 caracteres"
-        )
     term_id = parse_uuid(term, "invalid term_id")
-    if not topic and not idea:
-        raise AppError(
-            400, "missing_topic_and_idea", "escribe un tema o una idea para la experiencia"
-        )
-    if len(topic) > MAX_TOPIC_RUNES:
-        raise AppError(400, "topic_too_long", "el tema no puede pasar de 200 caracteres")
-    if len(idea) > MAX_IDEA_RUNES:
-        raise AppError(400, "idea_too_long", "la idea no puede pasar de 3000 caracteres")
-    if len(current_situation) > MAX_CURRENT_SITUATION_RUNES:
-        raise AppError(
-            400,
-            "current_situation_too_long",
-            "la situación actual no puede pasar de 3000 caracteres",
-        )
-    if len(revision_request) > MAX_REVISION_REQUEST_RUNES:
-        raise AppError(
-            400,
-            "revision_request_too_long",
-            "el cambio solicitado no puede pasar de 500 caracteres",
-        )
-    competencies = [parse_uuid(s, "invalid competency_ids") for s in competency_ids]
-    agent_available(request, planning_agent.NAME)
+    if not competency_ids:
+        raise AppError(400, "missing_competencies", "elige al menos una competencia")
+    competencies = list(
+        dict.fromkeys(parse_uuid(s, "invalid competency_ids") for s in competency_ids)
+    )
+    agent_available(request, planning_agent.NAME, manual_fallback=False)
 
     async with api.db.user_tx(ctx) as conn:
         await authz.require_class_access(conn, ctx, class_id)
@@ -159,20 +126,8 @@ async def handle_create_experience_proposal(request: Request) -> Response:
         await _check_competencies_of_class(conn, class_id, competencies)
         payload: dict[str, Any] = {
             "term_id": str(term_id),
-            "mode": mode,
+            "competency_ids": [str(c) for c in competencies],
         }
-        if topic:
-            payload["topic_text"] = topic
-        if idea:
-            payload["idea_text"] = idea
-        if context:
-            payload["context_text"] = context
-        if current_situation:
-            payload["current_situation"] = current_situation
-        if revision_request:
-            payload["revision_request"] = revision_request
-        if competencies:
-            payload["competency_ids"] = [str(c) for c in competencies]
         request_hash = hashlib.sha256(
             json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()
         ).hexdigest()[:20]
